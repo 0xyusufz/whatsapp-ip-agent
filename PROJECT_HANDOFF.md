@@ -1,10 +1,10 @@
 # WhatsApp IP Agent — Project Handoff
 
 **Document purpose:** Living, durable context for any agent taking over this repository.
-**Last updated:** 2026-10-08 17:03 (+05:30)
+**Last updated:** 2026-10-08 23:11 (+05:30)
 **Repository:** `0xyusufz/whatsapp-ip-agent`
 **Current branch:** `main`
-**Current HEAD:** `588c06e` (`Complete AUD-005 admin lead query validation`)
+**Current HEAD:** `92585a0` (`Complete AUD-007 multiple-enquiry regression`)
 **Remote state:** UNKNOWN; not checked during this documentation update.
 
 > This document describes the current repository and working-tree state. It is not permission to commit, push, deploy, modify production, or alter the database.
@@ -40,10 +40,10 @@ If a future agent changes a file, it must update this document before finishing.
 
 The project is a deterministic WhatsApp IP enquiry agent for GenioBrain IP Solution. The questionnaire engine, PostgreSQL persistence, Meta integration, Evolution integration, admin dashboard, n8n notification path, Docker/Caddy deployment, outbound outbox, retry logic, and production-hardening foundations are already implemented.
 
-AUD-001 through AUD-005 are committed and recorded as VERIFIED in the audit tracker. Current HEAD is `588c06e`, which contains AUD-005. AUD-006 accurate incomplete-conversation progress is implemented and verified by 27/27 Admin API tests, backend build, frontend TypeScript check, frontend production build, and `git diff --check`. AUD-006 is uncommitted in six application/test files; this update records its verified status in the two project documents. No AUD-006 commit or push has been made.
+The product decision for AUD-008 is BEST-EFFORT: successful Lead/CRM persistence is authoritative, and n8n `lead.created` delivery occurs afterward, is not guaranteed, and cannot invalidate Lead creation. No durable n8n notification outbox or retry system is required under this decision. Existing WhatsApp outbound outbox/retry behavior is separate and unchanged. Current notification visibility is logs and warnings; any future operational alerting is separate work. Repository files do not establish whether the deployed n8n workflow is active.
 
-The current uncommitted CRM correction also supports multiple independent enquiry
-records per Conversation. The one-to-many relation is represented by the
+The repository supports multiple independent enquiry records per Conversation.
+The one-to-many relation is represented by the
 `20261003090000_remove_lead_conversation_unique` migration, which removes the
 old unique constraint and adds a non-unique `conversation_id` index without
 rewriting existing Lead rows.
@@ -57,31 +57,16 @@ The most important current product rule is:
 Current status:
 
 ```text
- M backend/src/engine/questionnaireProgress.ts
- M backend/src/services/adminLeadService.ts
- M backend/test/admin.test.ts
- M frontend/src/app/dashboard/conversations/[id]/page.tsx
- M frontend/src/app/dashboard/conversations/page.tsx
- M frontend/src/types/index.ts
+ M PROJECT_AUDIT_TRACKER.md
+ M PROJECT_HANDOFF.md
 ```
 
 There are:
-- HEAD is `588c06e`; AUD-001 through AUD-005 are committed. AUD-006 remains uncommitted.
-- There are no staged changes. AUD-006 has not been committed or pushed.
-- Exactly six AUD-006 application/test files are modified or added. This documentation update modifies only `PROJECT_AUDIT_TRACKER.md` and `PROJECT_HANDOFF.md`.
+- HEAD is `92585a0`; the worktree was clean before this AUD-008 documentation update.
+- There are no staged changes. The only current modifications are the two documentation files above; no application changes are part of this update.
+- No commit or push has been made for this AUD-008 documentation update.
 
-The current uncommitted AUD-006 files are:
-
-| File | Role | Scope |
-|---|---|---|
-| `backend/src/engine/questionnaireProgress.ts` | Shared questionnaire progress calculation | Derives route totals and progress from the existing questionnaire definitions and active state |
-| `backend/src/services/adminLeadService.ts` | Incomplete-conversation API service | Adds compact progress to list/detail results while omitting raw data from list results |
-| `backend/test/admin.test.ts` | Admin API regression tests | Covers all five paths, progress edge cases, list privacy, and detail consistency |
-| `frontend/src/types/index.ts` | Incomplete conversation API type | Defines the progress object returned by the backend |
-| `frontend/src/app/dashboard/conversations/page.tsx` | Incomplete-conversation list | Displays backend-calculated progress |
-| `frontend/src/app/dashboard/conversations/[id]/page.tsx` | Incomplete-conversation detail | Displays the same backend-calculated progress |
-
-Do not discard these changes without reviewing them. Do not modify unrelated user work.
+Do not discard these documentation changes without reviewing them. Do not modify unrelated user work.
 
 ## 3. Recent committed history
 
@@ -226,7 +211,8 @@ New user
   -> flow-specific questions
   -> shared contact questions
   -> completed
-  -> Lead upsert + n8n notification
+  -> Lead persistence
+  -> best-effort n8n notification after persistence (delivery not guaranteed)
 
 Incomplete + normal message
   -> continue current question
@@ -395,7 +381,7 @@ Important behavior:
 - WhatsApp inbound deduplication uses `ProcessedWhatsappMessage`.
 - Inbound deduplication and outbound creation are transactional.
 - PostgreSQL advisory transaction locks serialize messages for one channel/user.
-- n8n notification happens asynchronously after the core transaction.
+- n8n notification is best-effort and happens after the Lead persistence transaction. Failure does not invalidate Lead creation, delivery is not guaranteed, and there is no durable notification retry/outbox requirement under the current product decision. Current visibility is logs/warnings; operational alerting, if desired, is future operational work. The WhatsApp outbound outbox/retry path is separate.
 
 Important unresolved data-model consideration:
 
@@ -586,7 +572,7 @@ Available protected operations include:
 - incomplete conversation listing/detail;
 - statistics.
 
-HELP provides the human contact route. n8n receives `lead.created` notifications after successful persistence. There is no separate persisted human-handoff state.
+HELP provides the human contact route. n8n receives a best-effort `lead.created` notification after successful persistence; the Lead/CRM record remains authoritative if notification delivery fails. Notification delivery is not guaranteed, and no durable n8n outbox/retry is required by the current product decision. There is no separate persisted human-handoff state. Current visibility is logs/warnings; optional operational alerting is future work. Repository evidence does not establish whether the deployed n8n workflow is active.
 
 ## 12. Docker and Caddy
 
@@ -913,6 +899,13 @@ The repository is a deterministic WhatsApp IP enquiry agent with Meta and Evolut
 The Evolution webhook authentication/integration passed a controlled production verification after disabling the global webhook; this does not verify the Meta live path. A separate Meta-active Evolution test synchronization issue remains pending and is not evidence of a broken Meta provider. Broader production/VPS/AWS/TLS/backup state remains UNKNOWN except for the explicitly recorded narrow verifications. No commit or push has been made for AUD-006.
 
 ## 24. Change log
+
+### 2026-10-08 23:11 (+05:30) — AUD-008 best-effort decision
+
+- Recorded the product decision that n8n Lead notifications are BEST-EFFORT and that successful Lead/CRM persistence is authoritative.
+- Clarified that `lead.created` notification is downstream of persistence, cannot invalidate Lead creation, and is not guaranteed; durable n8n retry/outbox is not required under the current decision.
+- Recorded current logs/warnings as the available visibility, with any desired operational alerting as future work. Noted that repository evidence does not establish deployed workflow activation.
+- Existing n8n tests were reviewed; none were changed. No production code, n8n workflow, schema, migration, provider, Docker, frontend, or AI changes were made. No commit or push was made.
 
 ### 2026-10-08 17:03 (+05:30)
 

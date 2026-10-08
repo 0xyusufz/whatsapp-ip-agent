@@ -128,11 +128,14 @@ Use only these statuses:
 
 - **Priority:** P1/P2 (decision required)
 - **Area:** Backend / Product
-- **Status:** OPEN
-- **Current behavior:** Lead creation triggers an asynchronous n8n notification. Failures are logged but not durably retried.
-- **Decision required:** Determine whether notifications are operationally critical. If critical, implement durable retry/outbox; if best-effort, document that behavior and provide adequate operational visibility.
-- **Constraint:** Do not implement until the requirement is decided.
-- **Decision / implementation / automated tests / manual verification / evidence / commit:** Pending.
+- **Status:** VERIFIED
+- **Decision:** BEST-EFFORT. Successful Lead/CRM persistence is authoritative. The `lead.created` n8n notification is downstream of persistence; its failure does not invalidate Lead creation, and delivery is not guaranteed.
+- **Implementation:** Documentation-only decision record. No durable n8n notification outbox or retry system is required under the current product decision. Existing WhatsApp outbound outbox/retry behavior is unrelated and unchanged.
+- **Operational visibility:** Current visibility is application success logs and warnings for HTTP failures, timeouts, and network errors. Operational alerting, if desired, is future operational work and does not establish a delivery guarantee. The repository does not establish whether the deployed n8n workflow is active.
+- **Automated tests:** Existing `backend/test/n8n.test.ts` covers webhook payload/success, network failure not crashing the backend, a slow HTTP 500 not blocking the customer response, and no notification for incomplete conversations. These tests do not establish durable delivery or retry; no test changes were needed for this decision record.
+- **Future change:** If business requirements later make n8n delivery critical, durable delivery/retry must be handled as a separately authorized implementation task.
+- **Evidence / scope:** Decision supplied by product owner and recorded here. No production code, workflow, schema, migration, or configuration changes.
+- **Commit:** Pending.
 
 ### AUD-009 — Production Prisma migration status
 
