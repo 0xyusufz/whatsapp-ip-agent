@@ -93,9 +93,13 @@ Use only these statuses:
 
 - **Priority:** P1
 - **Area:** Backend
-- **Status:** OPEN
+- **Status:** VERIFIED
 - **Validate:** `status`, `city`, `source`, `dateFrom`, `dateTo`, `search`, `flowType`, `sortBy`, `sortOrder`, `page`, and `limit`. Malformed values should return HTTP 400, not unexpected Prisma/server errors.
-- **Implementation / automated tests / manual verification / evidence / commit:** Pending.
+- **Implementation:** Added API-boundary validation for supported filters, scalar values, dates, sort options, and positive integer pagination; rejected duplicate values and invalid date ranges before service/Prisma access. Preserved omitted defaults and existing date filtering semantics. Added defensive service-level validation for direct calls. No schema or migration changes.
+- **Automated tests:** Focused Admin API suite passed 26/26. Backend build/TypeScript and Prisma validation passed.
+- **Runtime verification:** Production Docker rebuild passed. Live `/api/admin/leads` verification passed: valid queries returned HTTP 200; malformed/invalid queries returned HTTP 400; no unexpected HTTP 500 responses occurred; omitted pagination remained page 1 / limit 20.
+- **Evidence/scope:** `git diff --check` passed. Changes are limited to `backend/src/routes/admin.ts`, `backend/src/services/adminLeadService.ts`, `backend/test/admin.test.ts`, and this tracker plus `PROJECT_HANDOFF.md` documentation. No schema or migration files changed.
+- **Commit:** Pending.
 
 ### AUD-006 — Accurate incomplete-conversation progress
 
@@ -230,3 +234,10 @@ Future migrations still require concrete justification. If a future implementati
 - Backend build, Prisma validation, and `git diff --check` passed.
 - Controlled Evolution verification passed for instance `genio-brain`: authenticated `MESSAGES_UPSERT` text delivery was received and the bot replied successfully, with no authentication 401 in that test window. Meta live verification remains deferred.
 - AUD-001 commit remains pending.
+
+### 2026-10-08 — AUD-005 Admin Lead query validation
+
+- Marked AUD-005 VERIFIED after the focused Admin API suite passed 26/26, backend build/TypeScript and Prisma validation passed, and the production Docker rebuild passed.
+- Live `/api/admin/leads` verification passed: valid queries returned 200, malformed/invalid queries returned 400, there were no unexpected 500 responses, and omitted pagination remained page 1 / limit 20.
+- Confirmed no schema or migration changes. AUD-005 implementation and test changes are limited to `backend/src/routes/admin.ts`, `backend/src/services/adminLeadService.ts`, and `backend/test/admin.test.ts`.
+- AUD-005 remains uncommitted and unpushed.

@@ -29,6 +29,62 @@ export const LEAD_STATUSES = [
 
 export type AdminLeadStatus = typeof LEAD_STATUSES[number];
 
+export const LEAD_FLOW_TYPES = ['patent', 'trademark', 'design', 'copyright', 'notsure'] as const;
+export const LEAD_SOURCES = ['whatsapp', 'simulator'] as const;
+export const LEAD_SORT_FIELDS = ['createdAt', 'name', 'flowType'] as const;
+export const LEAD_SORT_ORDERS = ['asc', 'desc'] as const;
+
+function assertValidLeadFilter(filter: LeadFilter): void {
+  const page = filter.page ?? 1;
+  const limit = filter.limit ?? 20;
+  if (!Number.isSafeInteger(page) || page < 1) throw new TypeError('page must be a positive integer');
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+    throw new TypeError('limit must be an integer between 1 and 100');
+  }
+  if (filter.status !== undefined && !LEAD_STATUSES.includes(filter.status)) {
+    throw new TypeError('status is unsupported');
+  }
+  if (filter.source !== undefined && !LEAD_SOURCES.includes(filter.source)) {
+    throw new TypeError('source is unsupported');
+  }
+  if (filter.flowType !== undefined && !LEAD_FLOW_TYPES.includes(filter.flowType as typeof LEAD_FLOW_TYPES[number])) {
+    throw new TypeError('flowType is unsupported');
+  }
+  if (filter.sortBy !== undefined && !LEAD_SORT_FIELDS.includes(filter.sortBy as typeof LEAD_SORT_FIELDS[number])) {
+    throw new TypeError('sortBy is unsupported');
+  }
+  if (filter.sortOrder !== undefined && !LEAD_SORT_ORDERS.includes(filter.sortOrder)) {
+    throw new TypeError('sortOrder is unsupported');
+  }
+  for (const [name, value] of [
+    ['city', filter.city],
+    ['search', filter.search],
+    ['dateFrom', filter.dateFrom],
+    ['dateTo', filter.dateTo]
+  ] as const) {
+    if (value !== undefined && typeof value !== 'string') {
+      throw new TypeError(`${name} must be a string`);
+    }
+  }
+  const dateFromValue = filter.dateFrom;
+  const dateToValue = filter.dateTo;
+  const dateFrom = dateFromValue === undefined ? undefined : new Date(dateFromValue);
+  const dateTo = dateToValue === undefined ? undefined : new Date(dateToValue);
+  const validDate = (value: string, date: Date) => (
+    !Number.isNaN(date.getTime())
+    && (!/^\d{4}-\d{2}-\d{2}$/.test(value) || date.toISOString().slice(0, 10) === value)
+  );
+  if (dateFromValue !== undefined && (!dateFrom || !validDate(dateFromValue, dateFrom))) {
+    throw new TypeError('dateFrom must be a valid date');
+  }
+  if (dateToValue !== undefined && (!dateTo || !validDate(dateToValue, dateTo))) {
+    throw new TypeError('dateTo must be a valid date');
+  }
+  if (dateFrom && dateTo && dateFrom > dateTo) {
+    throw new TypeError('dateFrom must be before or equal to dateTo');
+  }
+}
+
 const readableStatus = (status: AdminLeadStatus) =>
   status.toLowerCase().replace(/(^|_)(\w)/g, (_, separator, character) => `${separator ? ' ' : ''}${character.toUpperCase()}`);
 
@@ -78,12 +134,9 @@ export class AdminLeadService {
   }
 
   async getLeads(filter: LeadFilter) {
-    let page = filter.page !== undefined ? Number(filter.page) : 1;
-    let limit = filter.limit !== undefined ? Number(filter.limit) : 20;
-
-    if (!Number.isInteger(page) || page < 1) page = 1;
-    if (!Number.isInteger(limit) || limit < 1) limit = 20;
-    if (limit > 100) limit = 100;
+    assertValidLeadFilter(filter);
+    const page = filter.page ?? 1;
+    const limit = filter.limit ?? 20;
 
     const skip = (page - 1) * limit;
 
@@ -115,10 +168,8 @@ export class AdminLeadService {
       ];
     }
 
-    // Safe sorting
-    const allowedSortFields = ['createdAt', 'name', 'flowType'];
-    const sortBy = allowedSortFields.includes(filter.sortBy || '') ? filter.sortBy! : 'createdAt';
-    const sortOrder = filter.sortOrder === 'asc' ? 'asc' : 'desc';
+    const sortBy = filter.sortBy ?? 'createdAt';
+    const sortOrder = filter.sortOrder ?? 'desc';
 
     const [leads, total] = await Promise.all([
       prisma.lead.findMany({

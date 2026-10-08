@@ -285,7 +285,7 @@ test.describe('Admin API', () => {
     });
     assert.strictEqual(JSON.parse(res1.payload).leads.length, 1);
 
-    // Invalid flowType
+    // A supported flow type with no matching lead remains a valid query.
     const res2 = await app.inject({
       method: 'GET',
       url: '/admin/leads?flowType=trademark',
@@ -302,7 +302,7 @@ test.describe('Admin API', () => {
     assert.strictEqual(JSON.parse(res3.payload).leads.length, 1);
   });
 
-  test('4b. Pagination validation caps and defaults values correctly', async () => {
+  test('4b. Invalid pagination values return HTTP 400', async () => {
     const loginRes = await app.inject({
       method: 'POST',
       url: '/admin/login',
@@ -310,32 +310,129 @@ test.describe('Admin API', () => {
     });
     const validCookie = `auth_token=${loginRes.cookies.find((c: any) => c.name === 'auth_token').value}`;
 
-    // Negative page and limit
-    const res1 = await app.inject({
-      method: 'GET',
-      url: '/admin/leads?page=-1&limit=-5',
-      headers: { cookie: validCookie }
-    });
-    assert.strictEqual(JSON.parse(res1.payload).pagination.page, 1);
-    assert.strictEqual(JSON.parse(res1.payload).pagination.limit, 20);
+    const invalidQueries = [
+      'page=0', 'page=-1', 'page=1.5', 'page=2abc',
+      'limit=0', 'limit=-1', 'limit=1.5', 'limit=20abc', 'limit=101'
+    ];
+    for (const query of invalidQueries) {
+      const response = await app.inject({
+        method: 'GET',
+        url: `/admin/leads?${query}`,
+        headers: { cookie: validCookie }
+      });
+      assert.strictEqual(response.statusCode, 400, query);
+    }
+  });
 
-    // Limit over 100
-    const res2 = await app.inject({
+  test('4c. GET /admin/leads validates every supplied query parameter', async () => {
+    const loginRes = await app.inject({
+      method: 'POST',
+      url: '/admin/login',
+      payload: { username: 'admin_test', password: 'password123' }
+    });
+    const validCookie = `auth_token=${loginRes.cookies.find((c: any) => c.name === 'auth_token').value}`;
+    const request = (query: string) => app.inject({
       method: 'GET',
-      url: '/admin/leads?page=2&limit=500',
+      url: `/admin/leads?${query}`,
       headers: { cookie: validCookie }
     });
-    assert.strictEqual(JSON.parse(res2.payload).pagination.page, 2);
-    assert.strictEqual(JSON.parse(res2.payload).pagination.limit, 100);
 
-    // Zero values
-    const res3 = await app.inject({
+    const validQueries = [
+      ...['NEW', 'CONTACTED', 'QUALIFIED', 'IN_PROGRESS', 'ON_HOLD', 'CONVERTED', 'NOT_INTERESTED', 'CLOSED']
+        .map((status) => `status=${status}`),
+      'source=whatsapp', 'source=simulator',
+      ...['patent', 'trademark', 'design', 'copyright', 'notsure']
+        .map((flowType) => `flowType=${flowType}`),
+      'city=Boston', 'search=John',
+      'dateFrom=2026-01-01', 'dateTo=2026-12-31',
+      'sortBy=createdAt', 'sortBy=name', 'sortBy=flowType',
+      'sortOrder=asc', 'sortOrder=desc', 'page=1', 'limit=1'
+    ];
+    for (const query of validQueries) {
+      const response = await request(query);
+      assert.strictEqual(response.statusCode, 200, query);
+    }
+
+    const invalidQueries = [
+      'status=INVALID', 'source=invalid', 'flowType=invalid',
+      'dateFrom=not-a-date', 'dateTo=not-a-date',
+      'dateFrom=2026-02-30', 'dateFrom=2026-02-02&dateTo=2026-02-01',
+      'sortBy=invalid', 'sortOrder=invalid',
+      'status=NEW&status=CLOSED', 'city=Boston&city=Seattle'
+    ];
+    for (const query of invalidQueries) {
+      const response = await request(query);
+      assert.strictEqual(response.statusCode, 400, query);
+    }
+  });
+
+  test('4d. Valid combinations of lead filters continue to work', async () => {
+    const validCookie = await getAuthenticatedCookie();
+    const conversation = await prisma.conversation.create({
+      data: { channel: 'whatsapp', externalUserId: 'valid-query-user', isCompleted: true, data: {} }
+    });
+    const expectedLead = await prisma.lead.create({
+      data: {
+        conversationId: conversation.id,
+        name: 'Valid Query Lead',
+        organization: 'Query Org',
+        email: 'query@test.com',
+        mobile: '5551234',
+        city: 'Boston',
+        preferredComm: '1',
+        flowType: 'patent',
+        answers: {}
+      }
+    });
+
+    const response = await app.inject({
       method: 'GET',
-      url: '/admin/leads?page=0&limit=0',
+      url: '/admin/leads?status=NEW&city=Boston&source=whatsapp&flowType=patent&search=Valid&dateFrom=2000-01-01&dateTo=2099-01-01&sortBy=name&sortOrder=asc&page=1&limit=1',
       headers: { cookie: validCookie }
     });
-    assert.strictEqual(JSON.parse(res3.payload).pagination.page, 1);
-    assert.strictEqual(JSON.parse(res3.payload).pagination.limit, 20);
+    assert.strictEqual(response.statusCode, 200);
+    const body = JSON.parse(response.payload);
+    assert.strictEqual(body.leads.length, 1);
+    assert.strictEqual(body.leads[0].id, expectedLead.id);
+    assert.strictEqual(body.pagination.page, 1);
+    assert.strictEqual(body.pagination.limit, 1);
+  });
+
+  test('4e. Omitted pagination and sorting use the established defaults', async () => {
+    const loginRes = await app.inject({
+      method: 'POST',
+      url: '/admin/login',
+      payload: { username: 'admin_test', password: 'password123' }
+    });
+    const validCookie = `auth_token=${loginRes.cookies.find((c: any) => c.name === 'auth_token').value}`;
+    const conversation = await prisma.conversation.create({
+      data: { channel: 'test', externalUserId: 'newest-lead-user', isCompleted: true, data: {} }
+    });
+    await prisma.lead.create({
+      data: {
+        conversationId: conversation.id,
+        name: 'Aaron Test Lead',
+        organization: 'Test Org',
+        email: 'newest@test.com',
+        mobile: '5678',
+        city: 'NY',
+        preferredComm: '1',
+        flowType: 'patent',
+        answers: {},
+        createdAt: new Date(Date.now() + 60_000)
+      }
+    });
+
+    const response = await app.inject({
+      method: 'GET',
+      url: '/admin/leads',
+      headers: { cookie: validCookie }
+    });
+    assert.strictEqual(response.statusCode, 200);
+    const body = JSON.parse(response.payload);
+    assert.strictEqual(body.pagination.page, 1);
+    assert.strictEqual(body.pagination.limit, 20);
+    assert.strictEqual(body.leads[0].name, 'Aaron Test Lead');
   });
 
   test('5. GET /admin/leads/:id returns full lead with decoded answers', async () => {

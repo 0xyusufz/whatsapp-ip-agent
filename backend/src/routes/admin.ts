@@ -1,7 +1,16 @@
 import { FastifyInstance, FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { authService } from '../services/authService';
 import { verifyAuthCookie } from '../middleware/auth';
-import { adminLeadService, LeadFilter, LEAD_STATUSES, AdminLeadStatus } from '../services/adminLeadService';
+import {
+  adminLeadService,
+  LeadFilter,
+  LEAD_STATUSES,
+  LEAD_FLOW_TYPES,
+  LEAD_SOURCES,
+  LEAD_SORT_FIELDS,
+  LEAD_SORT_ORDERS,
+  AdminLeadStatus
+} from '../services/adminLeadService';
 import { decodeAnswers } from '../engine/answerDecoder';
 import {
   adminFollowUpService,
@@ -106,19 +115,90 @@ const adminRoutes: FastifyPluginAsync = async (server: FastifyInstance) => {
     protectedServer.addHook('preHandler', verifyAuthCookie);
 
     protectedServer.get('/admin/leads', async (request, reply) => {
-      const query = request.query as any;
+      const query = request.query;
+      if (!query || typeof query !== 'object' || Array.isArray(query)) {
+        return reply.status(400).send({ error: 'Invalid query parameters' });
+      }
+      const raw = query as Record<string, unknown>;
+      const names = [
+        'status', 'city', 'source', 'dateFrom', 'dateTo', 'search',
+        'flowType', 'sortBy', 'sortOrder', 'page', 'limit'
+      ] as const;
+      const values: Partial<Record<typeof names[number], string>> = {};
+      for (const name of names) {
+        const value = raw[name];
+        if (value === undefined) continue;
+        if (typeof value !== 'string') {
+          return reply.status(400).send({ error: `${name} must be a single value` });
+        }
+        values[name] = value;
+      }
+
+      const parsePositiveInteger = (
+        name: 'page' | 'limit',
+        maximum?: number
+      ): number | undefined | null => {
+        const value = values[name];
+        if (value === undefined) return undefined;
+        if (!/^[0-9]+$/.test(value)) return null;
+        const parsed = Number(value);
+        if (!Number.isSafeInteger(parsed) || parsed < 1 || (maximum !== undefined && parsed > maximum)) {
+          return null;
+        }
+        return parsed;
+      };
+      const page = parsePositiveInteger('page');
+      if (page === null) {
+        return reply.status(400).send({ error: 'page must be a positive integer' });
+      }
+      const limit = parsePositiveInteger('limit', 100);
+      if (limit === null) {
+        return reply.status(400).send({ error: 'limit must be an integer between 1 and 100' });
+      }
+
+      const statuses: readonly AdminLeadStatus[] = LEAD_STATUSES;
+      const enumValue = <T extends string>(
+        name: 'status' | 'source' | 'flowType' | 'sortBy' | 'sortOrder',
+        allowed: readonly T[]
+      ): T | undefined | null => {
+        const value = values[name];
+        if (value === undefined) return undefined;
+        if (value === '' && (name === 'status' || name === 'source' || name === 'flowType')) {
+          return undefined;
+        }
+        return (allowed as readonly string[]).includes(value) ? value as T : null;
+      };
+      const status = enumValue('status', statuses);
+      if (status === null) return reply.status(400).send({ error: 'status is unsupported' });
+      const source = enumValue('source', LEAD_SOURCES);
+      if (source === null) return reply.status(400).send({ error: 'source is unsupported' });
+      const flowType = enumValue('flowType', LEAD_FLOW_TYPES);
+      if (flowType === null) return reply.status(400).send({ error: 'flowType is unsupported' });
+      const sortBy = enumValue('sortBy', LEAD_SORT_FIELDS);
+      if (sortBy === null) return reply.status(400).send({ error: 'sortBy is unsupported' });
+      const sortOrder = enumValue('sortOrder', LEAD_SORT_ORDERS);
+      if (sortOrder === null) return reply.status(400).send({ error: 'sortOrder is unsupported' });
+
+      const dateFrom = parseDate(values.dateFrom);
+      if (dateFrom === null) return reply.status(400).send({ error: 'dateFrom must be a valid date' });
+      const dateTo = parseDate(values.dateTo);
+      if (dateTo === null) return reply.status(400).send({ error: 'dateTo must be a valid date' });
+      if (dateFrom && dateTo && dateFrom > dateTo) {
+        return reply.status(400).send({ error: 'dateFrom must be before or equal to dateTo' });
+      }
+
       const filter: LeadFilter = {
-        page: query.page ? parseInt(query.page, 10) : undefined,
-        limit: query.limit ? parseInt(query.limit, 10) : undefined,
-        flowType: query.flowType,
-        status: query.status,
-        city: query.city,
-        source: query.source,
-        dateFrom: query.dateFrom,
-        dateTo: query.dateTo,
-        search: query.search,
-        sortBy: query.sortBy,
-        sortOrder: query.sortOrder
+        page,
+        limit,
+        flowType,
+        status,
+        city: values.city,
+        source,
+        dateFrom: values.dateFrom,
+        dateTo: values.dateTo,
+        search: values.search,
+        sortBy,
+        sortOrder
       };
 
       const result = await adminLeadService.getLeads(filter);
