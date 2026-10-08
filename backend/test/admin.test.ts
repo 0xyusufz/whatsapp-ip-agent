@@ -628,6 +628,112 @@ test.describe('Admin API', () => {
     assert.strictEqual(decoded.displayValue, 'Pharmaceutical');
   });
 
+  test('5a. Completing a second enquiry preserves and exposes both Leads in CRM', async () => {
+    const validCookie = await getAuthenticatedCookie();
+    const userId = 'aud007-multiple-enquiries';
+    const sendMessage = async (message: string) => {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/simulator/message',
+        payload: { userId, message }
+      });
+      assert.strictEqual(response.statusCode, 200, `simulator message ${message}`);
+      return response.json().response as string;
+    };
+
+    await sendMessage('hi');
+    for (const answer of [
+      '1', // Patent
+      '1', // Pharmaceutical
+      '2', // Research is ongoing
+      '3', // Provisional Patent Application
+      'First enquiry invention details',
+      'First Enquiry Customer',
+      'First Enquiry Organization',
+      'first-enquiry@example.com',
+      'First Enquiry City',
+      '3' // Email
+    ]) {
+      await sendMessage(answer);
+    }
+
+    const firstConversation = await prisma.conversation.findUniqueOrThrow({
+      where: {
+        channel_externalUserId: { channel: 'simulator', externalUserId: userId }
+      }
+    });
+    assert.strictEqual(firstConversation.isCompleted, true);
+    const firstLead = await prisma.lead.findFirstOrThrow({
+      where: { conversationId: firstConversation.id }
+    });
+    const firstLeadSnapshot = structuredClone(firstLead);
+    assert.strictEqual(firstLead.flowType, 'patent');
+    assert.strictEqual((firstLead.answers as Record<string, unknown>).patent_desc, 'First enquiry invention details');
+    assert.strictEqual((firstLead.answers as Record<string, unknown>).shared_name, 'First Enquiry Customer');
+    assert.strictEqual(await prisma.lead.count({ where: { conversationId: firstConversation.id } }), 1);
+
+    assert.ok((await sendMessage('BACK')).includes('Would you like to create a new enquiry?'));
+    assert.ok((await sendMessage('1')).includes('Q1. What type of IP protection are you looking for?'));
+    for (const answer of [
+      '2', // Trademark
+      '4', // Logo
+      'Second enquiry product details',
+      '2', // Proposed to be used
+      '3', // Trademark Application Filing
+      'Class 42',
+      'Second Enquiry Customer',
+      'Second Enquiry Organization',
+      'second-enquiry@example.com',
+      'Second Enquiry City',
+      '1' // WhatsApp
+    ]) {
+      await sendMessage(answer);
+    }
+
+    const completedConversation = await prisma.conversation.findUniqueOrThrow({
+      where: { id: firstConversation.id },
+      include: { leads: true }
+    });
+    assert.strictEqual(completedConversation.isCompleted, true);
+    assert.strictEqual(completedConversation.leads.length, 2);
+
+    const secondLead = completedConversation.leads.find(lead => lead.email === 'second-enquiry@example.com');
+    assert.ok(secondLead, 'the second questionnaire completion creates Lead 2');
+    assert.notStrictEqual(secondLead.id, firstLead.id);
+    assert.strictEqual(secondLead.conversationId, firstLead.conversationId);
+    assert.strictEqual(secondLead.flowType, 'trademark');
+    assert.strictEqual(secondLead.name, 'Second Enquiry Customer');
+    assert.strictEqual(secondLead.organization, 'Second Enquiry Organization');
+    const unchangedFirstLead = await prisma.lead.findUniqueOrThrow({ where: { id: firstLead.id } });
+    assert.deepStrictEqual(unchangedFirstLead, firstLeadSnapshot);
+    assert.strictEqual((firstLead.answers as Record<string, unknown>).patent_desc, 'First enquiry invention details');
+    assert.strictEqual((secondLead.answers as Record<string, unknown>).trademark_desc, 'Second enquiry product details');
+    assert.strictEqual((secondLead.answers as Record<string, unknown>).trademark_class, 'Class 42');
+    assert.strictEqual((secondLead.answers as Record<string, unknown>).patent_desc, undefined);
+
+    const listResponse = await app.inject({
+      method: 'GET',
+      url: '/admin/leads?limit=100',
+      headers: { cookie: validCookie }
+    });
+    assert.strictEqual(listResponse.statusCode, 200);
+    const listedLeads = listResponse.json().leads as Array<{ id: string }>;
+    assert.ok(listedLeads.some(lead => lead.id === firstLead.id));
+    assert.ok(listedLeads.some(lead => lead.id === secondLead.id));
+
+    for (const [leadId, otherLeadId] of [[firstLead.id, secondLead.id], [secondLead.id, firstLead.id]]) {
+      const detailResponse = await app.inject({
+        method: 'GET',
+        url: `/admin/leads/${leadId}`,
+        headers: { cookie: validCookie }
+      });
+      assert.strictEqual(detailResponse.statusCode, 200);
+      const detail = detailResponse.json().lead;
+      assert.strictEqual(detail.id, leadId);
+      assert.ok(detail.otherEnquiries.some((other: { id: string }) => other.id === otherLeadId));
+    }
+  });
+
   test('6. POST /admin/logout clears cookie', async () => {
     const loginRes = await app.inject({
       method: 'POST',
