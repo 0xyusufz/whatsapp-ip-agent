@@ -9,6 +9,7 @@ import { formatPhoneDisplay } from '@/lib/formatters';
 import CustomSelect from '@/components/CustomSelect';
 import DatePicker from '@/components/DatePicker';
 import { useDashboardDateFilter } from '@/hooks/useDashboardDateFilter';
+import { buildLeadApiSearchParams, getLeadStatusFromSearchParams } from '@/lib/leadFilters';
 
 const flowLabels: Record<string, string> = { patent: 'Patent', trademark: 'Trademark', design: 'Design', copyright: 'Copyright', notsure: 'Not sure' };
 const statusLabels: Record<LeadStatus, string> = { NEW: 'New', CONTACTED: 'Contacted', QUALIFIED: 'Qualified', IN_PROGRESS: 'In Progress', ON_HOLD: 'On Hold', CONVERTED: 'Converted', NOT_INTERESTED: 'Not Interested', CLOSED: 'Closed' };
@@ -23,7 +24,7 @@ function LeadsPageContent() {
   const [data, setData] = useState<LeadsResponse | null>(null);
   const [search, setSearch] = useState('');
   const [flowType, setFlowType] = useState(() => searchParams.get('flowType') ?? '');
-  const [status, setStatus] = useState(() => searchParams.get('status') ?? '');
+  const [status, setStatus] = useState(() => getLeadStatusFromSearchParams(searchParams));
   const [city, setCity] = useState('');
   const [source, setSource] = useState('');
   const [page, setPage] = useState(1);
@@ -62,17 +63,17 @@ function LeadsPageContent() {
     setLoading(true);
     setError('');
     try {
-      const params = new URLSearchParams({
-        page: String(page),
-        limit: '20',
+      const params = buildLeadApiSearchParams({
+        page,
+        limit: 20,
         search,
         flowType,
         status,
         city,
-        source
+        source,
+        dateFrom: bounds.dateFrom,
+        dateTo: bounds.dateTo
       });
-      if (bounds.dateFrom) params.set('dateFrom', bounds.dateFrom);
-      if (bounds.dateTo) params.set('dateTo', bounds.dateTo);
       const result = await fetchApi(`/admin/leads?${params.toString()}`);
       setData(result);
     } catch {

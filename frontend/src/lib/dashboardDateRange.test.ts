@@ -3,16 +3,20 @@ import test from 'node:test';
 import {
   dashboardRangeHref,
   dashboardNavigationHref,
+  dashboardStatusHref,
   formatBusinessDateTime,
   getCustomDateBounds,
   getBusinessDayBounds,
   getDashboardDateBounds,
   isSameBusinessDay,
+  LEAD_PIPELINE_STATUSES,
+  LeadPipelineStatus,
   parseDashboardRange,
   resolveDateBounds,
   serializeCustomDateRange,
   validateCustomDateRange
 } from './dashboardDateRange';
+import { buildLeadApiSearchParams, getLeadStatusFromSearchParams } from './leadFilters';
 
 test('parses supported ranges and falls back to current month for invalid values', () => {
   assert.strictEqual(parseDashboardRange('last_7_days'), 'last_7_days');
@@ -273,4 +277,109 @@ test('custom Dashboard range links preserve dates for every CRM destination with
   assert.strictEqual(dashboardParams.get('dateTo'), '2026-08-10');
   assert.strictEqual(dashboardParams.get('customDateFrom'), null);
   assert.strictEqual(dashboardParams.get('customDateTo'), null);
+});
+
+test('Dashboard pipeline status links include every status and preserve each preset range', () => {
+  assert.deepStrictEqual(LEAD_PIPELINE_STATUSES, [
+    'NEW',
+    'CONTACTED',
+    'QUALIFIED',
+    'IN_PROGRESS',
+    'ON_HOLD',
+    'CONVERTED',
+    'NOT_INTERESTED',
+    'CLOSED'
+  ]);
+
+  const statuses: readonly LeadPipelineStatus[] = LEAD_PIPELINE_STATUSES;
+  for (const range of ['current_month', 'last_30_days', 'last_7_days', 'all_time'] as const) {
+    for (const status of statuses) {
+      const url: URL = new URL(dashboardStatusHref(status, range), 'https://example.test');
+      assert.strictEqual(url.pathname, '/dashboard/leads');
+      assert.deepStrictEqual([...url.searchParams], [['range', range], ['status', status]]);
+    }
+  }
+});
+
+test('custom Dashboard pipeline status links keep custom date context separate from page overrides', () => {
+  const url = new URL(
+    dashboardStatusHref('QUALIFIED', 'custom', '2026-08-01', '2026-08-10'),
+    'https://example.test'
+  );
+  assert.deepStrictEqual([...url.searchParams], [
+    ['range', 'custom'],
+    ['customDateFrom', '2026-08-01'],
+    ['customDateTo', '2026-08-10'],
+    ['status', 'QUALIFIED']
+  ]);
+  for (const staleFilter of ['search', 'flowType', 'city', 'source', 'page', 'dateFrom', 'dateTo']) {
+    assert.strictEqual(url.searchParams.has(staleFilter), false);
+  }
+});
+
+test('direct and refreshed Leads URLs initialize status and retain it in search and pagination API requests', () => {
+  const directUrl = new URL(
+    '/dashboard/leads?range=current_month&status=QUALIFIED',
+    'https://example.test'
+  );
+  const initialStatus = getLeadStatusFromSearchParams(directUrl.searchParams);
+  assert.strictEqual(initialStatus, 'QUALIFIED');
+
+  const refreshedStatus = getLeadStatusFromSearchParams(new URLSearchParams(directUrl.search));
+  assert.strictEqual(refreshedStatus, 'QUALIFIED');
+
+  const searchParams = buildLeadApiSearchParams({
+    page: 1,
+    limit: 20,
+    search: 'Acme',
+    flowType: '',
+    status: initialStatus,
+    city: '',
+    source: '',
+    dateFrom: '2026-10-01T00:00:00.000Z',
+    dateTo: '2026-10-08T00:00:00.000Z'
+  });
+  assert.strictEqual(searchParams.get('status'), 'QUALIFIED');
+  assert.strictEqual(searchParams.get('search'), 'Acme');
+  assert.strictEqual(searchParams.get('range'), null);
+  assert.strictEqual(searchParams.get('dateFrom'), '2026-10-01T00:00:00.000Z');
+  assert.strictEqual(searchParams.get('dateTo'), '2026-10-08T00:00:00.000Z');
+
+  const paginationParams = buildLeadApiSearchParams({
+    page: 2,
+    limit: 20,
+    search: 'Acme',
+    flowType: '',
+    status: initialStatus,
+    city: '',
+    source: '',
+    dateFrom: '2026-10-01T00:00:00.000Z',
+    dateTo: '2026-10-08T00:00:00.000Z'
+  });
+  assert.strictEqual(paginationParams.get('page'), '2');
+  assert.strictEqual(paginationParams.get('status'), 'QUALIFIED');
+  assert.strictEqual(paginationParams.get('search'), 'Acme');
+  assert.strictEqual(paginationParams.get('dateFrom'), '2026-10-01T00:00:00.000Z');
+  assert.strictEqual(paginationParams.get('dateTo'), '2026-10-08T00:00:00.000Z');
+});
+
+test('Dashboard status navigation does not inherit a Leads page-specific override', () => {
+  const dashboardUrl = dashboardNavigationHref(
+    '/dashboard',
+    'last_7_days',
+    '/dashboard/leads',
+    'range=last_7_days&dateFrom=2026-09-01T00%3A00%3A00.000Z&dateTo=2026-10-01T00%3A00%3A00.000Z'
+  );
+  const dashboardParams = new URL(dashboardUrl, 'https://example.test').searchParams;
+  assert.strictEqual(dashboardParams.get('range'), 'last_7_days');
+  assert.strictEqual(dashboardParams.get('dateFrom'), null);
+  assert.strictEqual(dashboardParams.get('dateTo'), null);
+  assert.strictEqual(dashboardParams.get('leadsDateFrom'), '2026-09-01T00:00:00.000Z');
+  assert.strictEqual(dashboardParams.get('leadsDateTo'), '2026-10-01T00:00:00.000Z');
+
+  const statusUrl = new URL(dashboardStatusHref('CLOSED', 'last_7_days'), 'https://example.test');
+  assert.deepStrictEqual([...statusUrl.searchParams], [
+    ['range', 'last_7_days'],
+    ['status', 'CLOSED']
+  ]);
 });

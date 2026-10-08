@@ -8,6 +8,19 @@ export const DASHBOARD_RANGES = [
 
 export type DashboardRange = typeof DASHBOARD_RANGES[number];
 
+export const LEAD_PIPELINE_STATUSES = [
+  'NEW',
+  'CONTACTED',
+  'QUALIFIED',
+  'IN_PROGRESS',
+  'ON_HOLD',
+  'CONVERTED',
+  'NOT_INTERESTED',
+  'CLOSED'
+] as const;
+
+export type LeadPipelineStatus = typeof LEAD_PIPELINE_STATUSES[number];
+
 export interface DateBounds {
   dateFrom?: string;
   dateTo?: string;
@@ -24,6 +37,20 @@ export function dashboardRangeHref(
 ): string {
   const params = new URLSearchParams({ range, ...extra });
   return `${path}?${params.toString()}`;
+}
+
+export function dashboardStatusHref(
+  status: LeadPipelineStatus,
+  range: DashboardRange,
+  customDateFrom?: string,
+  customDateTo?: string
+): string {
+  return dashboardRangeHref('/dashboard/leads', range, {
+    ...(range === 'custom' && customDateFrom && customDateTo
+      ? { customDateFrom, customDateTo }
+      : {}),
+    status
+  });
 }
 
 type CrmPage = 'leads' | 'conversations' | 'follow-ups';

@@ -53,20 +53,28 @@ Use only these statuses:
 
 - **Priority:** P1
 - **Area:** Backend + Frontend
-- **Status:** OPEN
+- **Status:** VERIFIED
 - **Problem:** Pipeline counts depend on a capped Lead list, and dashboard date-range controls do not change backend metrics.
-- **Required:** Provide backend aggregates for total Leads, Leads by status, Leads by flow type, and date-range-aware metrics. Use these aggregates in the frontend rather than calculating pipeline counts from a limited list.
-- **Tests:** Cover fewer than 100 Leads, more than 100 Leads, multiple date ranges, and multiple statuses.
-- **Implementation / automated tests / manual verification / evidence / commit:** Pending.
+- **Required:** Provide complete database aggregates for total Leads, Leads by status, Leads by flow type, and date-range-aware metrics. Apply Dashboard date selection across Dashboard sections using the intended date fields, carry it into Leads, Incomplete Conversations, and Follow-ups as a default CRM date context, and preserve page-scoped CRM overrides. Use exactly four clickable KPI cards (Total Leads, Incomplete, Follow-ups Today, Follow-ups Due), clickable Services cards (Patent, Trademark, Design Registration, Copyright, Not Sure), and clickable Leads-by-Status cards. Dashboard-originated links must start with a fresh query containing only the Dashboard range and the intended filter; CRM overrides remain isolated and reset to the Dashboard context. Support This Month, Last 30 Days, Last 7 Days, All Time, and Custom inclusive Asia/Kolkata calendar dates. Follow-ups Today uses Asia/Kolkata day bounds/grouping/display and communicates its effective day filter; Follow-ups Due retains its existing overdue behavior and Dashboard range.
+- **Implementation:** Replaced capped `/admin/leads?page=1&limit=100` pipeline calculations with database-level count/groupBy aggregation over matching Leads. Dashboard filtering now covers pipeline/status/service statistics, Leads, Recent Leads, Incomplete Conversations, Needs Attention, and Follow-ups using `Lead.createdAt`, `Conversation.updatedAt`, and `FollowUp.scheduledAt` as appropriate. Added Dashboard date context to CRM navigation while retaining page-scoped override isolation and reset behavior. Redesigned the KPI row to the four specified cards, added five count-bearing clickable Services cards, retained clickable status cards, and removed the redundant “View all leads” header action. Added clean Dashboard-originated URLs that exclude stale CRM filters and overrides. Added the Custom date popover with validation and inclusive Asia/Kolkata bounds; custom Dashboard dates are passed separately as `customDateFrom`/`customDateTo` so they do not become CRM page overrides. Follow-ups Today uses Asia/Kolkata for effective bounds, grouping, urgency labels, and display; Follow-ups Due semantics were preserved.
+- **Automated tests:** 14 focused frontend tests passed, covering date-range parsing/serialization and bounds, CRM navigation/context, filter isolation, duplicate-query prevention, presets, and timezone boundary behavior. Backend admin tests include aggregate coverage for more than 100 Leads and date/status filtering; a successful execution result for those database-backed tests is not recorded here.
+- **Manual verification:** Browser verification passed for the Custom popover, Cancel, valid and invalid dates, inclusive bounds, KPI/service/status navigation, Incomplete, Follow-ups Today and Due, preset ranges, stale-filter clearing, CRM override isolation, and refresh/browser navigation behavior.
+- **Evidence:** Frontend production build passed; `git diff --check` passed; read-only review returned PASS. Dashboard implementation and verification are against the committed local application. Production deployment and current live Dashboard behavior are **not verified**; no deployment evidence is recorded.
+- **Commits:** `e8d1454` Fix dashboard lead statistics aggregation; `041756c` Apply dashboard date filter across CRM sections; `640efe0` Add dashboard date defaults to CRM pages; `dcb7d38` Improve dashboard KPI and service navigation; `683fe23` Add custom dashboard date range.
+- **Remaining gap:** No production deployment/live verification is evidenced. The backend database-backed aggregate test execution result is also not established by the available verification record.
 
 ### AUD-003 — Pipeline status links must filter Leads
 
 - **Priority:** P1
 - **Area:** Frontend
-- **Status:** OPEN
+- **Status:** VERIFIED
 - **Problem:** Links such as `/dashboard/leads?status=NEW` do not initialize the Leads filter.
 - **Expected:** Clicking a pipeline status opens Leads with that status selected. Verify direct URL navigation, refresh, pagination, search, and filter changes.
-- **Implementation / automated tests / manual verification / evidence / commit:** Pending.
+- **Implementation:** Dashboard links support exactly `NEW`, `CONTACTED`, `QUALIFIED`, `IN_PROGRESS`, `ON_HOLD`, `CONVERTED`, `NOT_INTERESTED`, and `CLOSED`, preserving preset and custom Dashboard date context without carrying stale Leads filters (`search`, `flowType`, `city`, `source`, `page`) or CRM page-specific date overrides. Leads initializes status from the URL and includes it in API requests; search and pagination retain it.
+- **Automated tests:** Focused `dashboardDateRange` tests passed 18/18; TypeScript passed; targeted ESLint passed; `git diff --check` passed.
+- **Manual verification:** Browser verification against the running Docker application passed for all eight status links, status filtering, preset and custom ranges, stale-filter isolation, search, pagination, direct URL navigation, and refresh. Actual application behavior was confirmed correct.
+- **Scope/evidence:** Scope audit confirmed the AUD-003 changes are limited to the five intended frontend files; AUD-002 behavior is semantically unchanged, and the separate AUD-004 changes were not touched by AUD-003.
+- **Commit:** Pending.
 
 ### AUD-004 — Follow-up terminal-state protection
 

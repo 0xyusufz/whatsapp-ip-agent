@@ -6,7 +6,7 @@ import { useSearchParams } from 'next/navigation';
 import { fetchApi } from '@/lib/api';
 import { FollowUp, IncompleteConversation, Lead, LeadStats, LeadStatus } from '@/types';
 import { formatWhatsAppDisplayIdentity, formatStepDisplay } from '@/lib/formatters';
-import { DASHBOARD_RANGES, dashboardRangeHref, getBusinessDayBounds, getCustomDateBounds, getDashboardDateBounds, validateCustomDateRange } from '@/lib/dashboardDateRange';
+import { DASHBOARD_RANGES, dashboardRangeHref, dashboardStatusHref, getBusinessDayBounds, getCustomDateBounds, getDashboardDateBounds, LEAD_PIPELINE_STATUSES, validateCustomDateRange } from '@/lib/dashboardDateRange';
 import { useDashboardDateFilter } from '@/hooks/useDashboardDateFilter';
 
 function formatDate(value: string) {
@@ -126,7 +126,7 @@ function DashboardContent() {
   const statusCounts = stats?.byStatus ?? {};
   const pendingFollowUps = followUps.filter(item => item.status === 'PENDING');
   const overdueFollowUps = pendingFollowUps.filter(item => new Date(item.scheduledAt).getTime() < now);
-  const statusOrder: LeadStatus[] = ['NEW', 'CONTACTED', 'QUALIFIED', 'IN_PROGRESS', 'ON_HOLD', 'CONVERTED', 'NOT_INTERESTED', 'CLOSED'];
+  const statusOrder: LeadStatus[] = [...LEAD_PIPELINE_STATUSES];
   const statusLabels: Record<string, string> = { NEW: 'New', CONTACTED: 'Contacted', QUALIFIED: 'Qualified', IN_PROGRESS: 'In progress', ON_HOLD: 'On hold', CONVERTED: 'Converted', NOT_INTERESTED: 'Not interested', CLOSED: 'Closed' };
   const flowLabels: Record<string, string> = {
     patent: 'Patent',
@@ -385,7 +385,12 @@ function DashboardContent() {
               return (
                 <Link
                   key={status}
-                  href={dashboardRangeHref('/dashboard/leads', timeRange, { status })}
+                  href={dashboardStatusHref(
+                    status,
+                    timeRange,
+                    customDates.dateFrom,
+                    customDates.dateTo
+                  )}
                   className={`status-summary-card tone-${status.toLowerCase()}`}
                   title={`View ${statusLabels[status]} leads`}
                 >
