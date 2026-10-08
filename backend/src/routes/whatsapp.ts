@@ -1,15 +1,79 @@
-import { FastifyPluginAsync, FastifyRequest } from 'fastify';
+import { FastifyInstance, FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { env, isWhatsappProviderConfigured } from '../config/env';
 import { WebhookPayload } from '../whatsapp/types';
 import { createWhatsAppProvider } from '../whatsapp/providers';
-import { conversationService } from '../services/conversationService';
 import prisma from '../db/prisma';
-import { whatsappDeliveryService } from '../services/whatsappDeliveryService';
-import { whatsappOutboundMessageRepository } from '../db/repositories/whatsappOutboundMessageRepository';
+import { whatsappInboundMessageRepository } from '../db/repositories/whatsappInboundMessageRepository';
+import type { WhatsappInboundMessageInput } from '../db/repositories/whatsappInboundMessageRepository';
+import type { NormalizedProviderEvent, WhatsAppProvider } from '../whatsapp/providers/types';
+import { whatsappInboundProcessingService } from '../services/whatsappInboundProcessingService';
 
 const WHATSAPP_WEBHOOK_BODY_LIMIT = 1024 * 1024;
 const pendingWebhookProcessing = new Set<Promise<void>>();
 let webhookProcessingObserver: ((processing: Promise<void>) => void) | undefined;
+
+function hasActionableMetaMessageWithoutSender(payload: unknown): boolean {
+  if (!payload || typeof payload !== 'object' || !('entry' in payload) || !Array.isArray(payload.entry)) {
+    return false;
+  }
+
+  for (const entry of payload.entry) {
+    if (!entry || typeof entry !== 'object' || !('changes' in entry) || !Array.isArray(entry.changes)) {
+      continue;
+    }
+    for (const change of entry.changes) {
+      if (
+        !change ||
+        typeof change !== 'object' ||
+        !('field' in change) ||
+        change.field !== 'messages' ||
+        !('value' in change) ||
+        !change.value ||
+        typeof change.value !== 'object'
+      ) {
+        continue;
+      }
+
+      const value = change.value;
+      if (
+        ('statuses' in value && Array.isArray(value.statuses) && value.statuses.length > 0) ||
+        !('messages' in value) ||
+        !Array.isArray(value.messages)
+      ) {
+        continue;
+      }
+
+      const hasActionableMessage = value.messages.some((message: unknown) => {
+        if (!message || typeof message !== 'object' || !('type' in message)) return false;
+        if (message.type === 'reaction') return false;
+        if (message.type === 'text') {
+          return 'text' in message &&
+            !!message.text &&
+            typeof message.text === 'object' &&
+            'body' in message.text &&
+            !!message.text.body;
+        }
+        return true;
+      });
+      if (!hasActionableMessage) continue;
+
+      const contact = 'contacts' in value && Array.isArray(value.contacts)
+        ? value.contacts[0]
+        : undefined;
+      if (
+        !contact ||
+        typeof contact !== 'object' ||
+        !('wa_id' in contact) ||
+        typeof contact.wa_id !== 'string' ||
+        !contact.wa_id.trim()
+      ) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
 
 export async function waitForWebhookProcessing(): Promise<void> {
   while (pendingWebhookProcessing.size > 0) {
@@ -31,7 +95,6 @@ export function setWebhookProcessingObserver(
 export const whatsappRoutes: FastifyPluginAsync = async (server) => {
   const metaProvider = createWhatsAppProvider('meta');
   const evolutionProvider = createWhatsAppProvider('evolution');
-  const outboundProvider = createWhatsAppProvider(env.WHATSAPP_PROVIDER);
 
   // Add a route-scoped content type parser for application/json that parses as buffer
   // This ensures we get the raw Buffer for signature verification before any JSON parsing.
@@ -84,20 +147,12 @@ export const whatsappRoutes: FastifyPluginAsync = async (server) => {
       return reply.status(400).send();
     }
 
-    // Acknowledge receipt to Meta immediately
-    reply.status(200).send();
+    if (hasActionableMetaMessageWithoutSender(payload)) {
+      server.log.warn('Actionable WhatsApp event has an invalid sender ID');
+      return reply.status(400).send();
+    }
 
-    // Process asynchronously (fire-and-forget)
-    const processing = processWebhookPayload('meta', metaProvider, payload);
-    pendingWebhookProcessing.add(processing);
-    webhookProcessingObserver?.(processing);
-    void processing
-      .catch((err) => {
-        server.log.error({ err: err instanceof Error ? err.message : String(err) }, 'Error processing WhatsApp webhook payload');
-      })
-      .finally(() => pendingWebhookProcessing.delete(processing));
-
-    return reply;
+    return receiveWebhook(server, reply, metaProvider, payload);
     });
   }
 
@@ -119,82 +174,85 @@ export const whatsappRoutes: FastifyPluginAsync = async (server) => {
         return reply.status(400).send();
       }
 
-      reply.status(200).send();
-      const processing = processWebhookPayload('evolution', evolutionProvider, payload);
-      pendingWebhookProcessing.add(processing);
-      webhookProcessingObserver?.(processing);
-      void processing
-        .catch((err) => {
-          server.log.error({ err: err instanceof Error ? err.message : String(err) }, 'Error processing Evolution webhook payload');
-        })
-        .finally(() => pendingWebhookProcessing.delete(processing));
-      return reply;
+      return receiveWebhook(server, reply, evolutionProvider, payload);
     });
   }
 
-  async function processWebhookPayload(
-    provider: 'meta' | 'evolution',
-    inboundProvider: ReturnType<typeof createWhatsAppProvider>,
+  async function receiveWebhook(
+    server: FastifyInstance,
+    reply: FastifyReply,
+    inboundProvider: WhatsAppProvider,
     payload: WebhookPayload | unknown
   ) {
-    const events = inboundProvider.parseInbound(payload);
+    let events: NormalizedProviderEvent[];
+    try {
+      events = inboundProvider.parseInbound(payload);
+    } catch (error) {
+      server.log.error(
+        { err: error instanceof Error ? error.name : 'UnknownError' },
+        'Could not parse authenticated WhatsApp webhook payload'
+      );
+      return reply.status(400).send();
+    }
+
     server.log.info(
       {
-        provider,
+        provider: inboundProvider.name,
         eventCount: events.length,
-        eventTypes: [...new Set(events.map((event) => event.type))]
+        eventTypes: [...new Set(events.map(event => event.type))]
       },
       'Parsed WhatsApp webhook events'
     );
 
+    const actionable: WhatsappInboundMessageInput[] = [];
     for (const event of events) {
-      if (event.type === 'text') {
-        await handleIncomingMessage(event.waId, event.messageId, event.text);
-      } else if (event.type === 'unsupported') {
-        await handleUnsupportedMessage(event.waId, event.messageId);
-      }
-      // Statuses, reactions, and ignored events are silently skipped as per the plan
-    }
-  }
-
-  async function handleIncomingMessage(waId: string, messageId: string, text: string) {
-    // Hand over to the ConversationService
-    await conversationService.handleMessage(
-      'whatsapp',
-      waId,
-      text,
-      new Date(),
-      messageId
-    );
-    await whatsappDeliveryService.deliverByInboundMessageId(messageId, outboundProvider);
-  }
-
-  async function handleUnsupportedMessage(waId: string, messageId: string) {
-    let isDuplicate = false;
-    try {
-      await prisma.$transaction(async (tx) => {
-        await tx.processedWhatsappMessage.create({
-          data: { messageId, waId }
+      if (event.type === 'text' || event.type === 'unsupported') {
+        if (
+          typeof event.messageId !== 'string' ||
+          !event.messageId.trim() ||
+          typeof event.waId !== 'string' ||
+          !event.waId.trim()
+        ) {
+          server.log.warn(
+            { provider: inboundProvider.name },
+            'Actionable WhatsApp event has an invalid message ID or sender'
+          );
+          return reply.status(400).send();
+        }
+        actionable.push({
+          messageId: event.messageId,
+          waId: event.waId,
+          event: event.type === 'text'
+            ? { type: 'text', text: event.text }
+            : { type: 'unsupported' }
         });
-        await whatsappOutboundMessageRepository.create({
-          inboundMessageId: messageId,
-          waId,
-          text: env.WHATSAPP_REPLY_UNSUPPORTED
-        }, tx);
-      });
-    } catch (error: any) {
-      if (error.code === 'P2002') {
-        isDuplicate = true;
-      } else {
-        throw error;
       }
     }
 
-    if (isDuplicate) {
-      await whatsappDeliveryService.deliverByInboundMessageId(messageId, outboundProvider);
-      return;
+    try {
+      await prisma.$transaction(tx => whatsappInboundMessageRepository.enqueue(actionable, tx));
+    } catch (error) {
+      server.log.error(
+        { err: error instanceof Error ? error.name : 'UnknownError' },
+        'Could not durably record WhatsApp webhook events'
+      );
+      return reply.status(503).send({ error: 'Unable to record webhook events' });
     }
 
-    await whatsappDeliveryService.deliverByInboundMessageId(messageId, outboundProvider);
+    reply.status(200).send();
+    if (actionable.length > 0) {
+      const processing = whatsappInboundProcessingService.wake();
+      pendingWebhookProcessing.add(processing);
+      webhookProcessingObserver?.(processing);
+      void processing
+        .catch(error => {
+          server.log.error(
+            { err: error instanceof Error ? error.name : 'UnknownError' },
+            'Error processing durable WhatsApp inbox'
+          );
+        })
+        .finally(() => pendingWebhookProcessing.delete(processing));
+    }
+    return reply;
   }
 };

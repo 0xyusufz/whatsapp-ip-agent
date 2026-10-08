@@ -136,6 +136,8 @@ describe('Evolution webhook', { concurrency: 1 }, () => {
     });
     assert.ok(dedup);
     assert.strictEqual(dedup?.waId, '15551112222@s.whatsapp.net');
+    assert.strictEqual(dedup?.status, 'COMPLETED');
+    assert.deepStrictEqual(dedup?.event, { type: 'text', text: 'hello from Evolution' });
 
     const calls = (conversationService as any).handleMessageInTransaction.mock.calls;
     const responseCall = calls.find((call: any) => call.arguments[1] === '15551112222@s.whatsapp.net');
@@ -269,6 +271,8 @@ describe('Evolution webhook', { concurrency: 1 }, () => {
       where: { messageId: 'evolution-image-1' }
     });
     assert.ok(dedup);
+    assert.strictEqual(dedup?.status, 'COMPLETED');
+    assert.deepStrictEqual(dedup?.event, { type: 'unsupported' });
     await waitFor(async () => {
       const message = await prisma.whatsappOutboundMessage.findUnique({
         where: { inboundMessageId: 'evolution-image-1' },

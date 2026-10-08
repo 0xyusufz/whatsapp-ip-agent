@@ -125,10 +125,18 @@ model Activity {
 }
 
 model ProcessedWhatsappMessage {
-  messageId   String   @id @map("message_id")
-  waId        String   @map("wa_id")
-  processedAt DateTime @default(now()) @map("processed_at")
+  messageId      String   @id @map("message_id")
+  waId           String   @map("wa_id")
+  processedAt    DateTime @default(now()) @map("processed_at")
+  event          Json?
+  status         String   @default("COMPLETED")
+  attempts       Int      @default(0)
+  nextAttemptAt  DateTime @default(now()) @map("next_attempt_at")
+  leaseExpiresAt DateTime? @map("lease_expires_at")
+  lastError      String?  @map("last_error")
 
+  @@index([status, nextAttemptAt])
+  @@index([status, leaseExpiresAt])
   @@map("processed_whatsapp_messages")
 }
 

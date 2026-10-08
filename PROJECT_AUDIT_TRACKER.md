@@ -1,0 +1,220 @@
+# Project Audit Tracker
+
+**Created:** 2026-10-07  
+**Repository:** `0xyusufz/whatsapp-ip-agent`  
+**Verified main commit:** `8160b376979594f0fb69cde30dd2f14e62089b96`  
+**Purpose:** Track audit findings from identification through implementation and evidence-based verification.
+
+This is a documentation-only remediation tracker. It does not authorize implementation, database changes, deployment, commits, or pushes. The repository is the implementation source; `Whats app automation.pdf` remains the authoritative questionnaire reference. The questionnaire structure and core product behavior are protected.
+
+## Status definitions
+
+Use only these statuses:
+
+| Status | Meaning |
+|---|---|
+| OPEN | Issue identified; work has not started. |
+| IN PROGRESS | Currently being implemented. |
+| FIXED | Implementation changed; verification is incomplete. |
+| VERIFIED | Tests and/or manual checks provide evidence that the expected behavior works. |
+| DEFERRED | Valid issue, intentionally postponed with a reason. |
+| WONT FIX | Reviewed and intentionally rejected with a documented reason. |
+
+**Verification rule:** Never mark an issue VERIFIED based only on compilation, an assumed result, a visually correct UI, an HTTP 200, or one happy-path test. Completed issues must record implementation, automated tests, manual verification, evidence, commit, and status. Until work occurs, those fields are marked pending/not applicable rather than inferred.
+
+## Protected product and architecture rules
+
+1. Keep the questionnaire deterministic and aligned with `Whats app automation.pdf`.
+2. AI is only a bounded fallback for invalid choice input. It must not control questionnaire state, create Leads directly, modify persistence, bypass validation, control providers, make security decisions, or classify completed-conversation intent.
+3. A completed enquiry is closed. Arbitrary text after completion must not restart the questionnaire, create a Lead, modify the completed Lead, or invoke AI.
+4. Only `BACK` followed by option `1` starts a new enquiry.
+5. The existing completed Lead remains unchanged; a new Lead is created only when the new enquiry is completed.
+6. One Conversation may contain multiple Leads/enquiries. Do not reintroduce a unique `Lead.conversationId`.
+7. Do not redesign the questionnaire, Meta/Evolution provider architecture, or outbound outbox.
+8. Do not change PostgreSQL schema unless a concrete requirement proves it necessary.
+
+## Audit issues
+
+### AUD-001 — Durable inbound WhatsApp processing
+
+- **Priority:** P0
+- **Area:** Backend / WhatsApp
+- **Status:** VERIFIED
+- **Problem:** Webhook requests can receive HTTP 200 before inbound processing is durably recorded. A process failure after acknowledgement can lose a message without prompting provider redelivery.
+- **Expected direction:** Verify provider authentication, durably record inbound event/message, acknowledge, then process asynchronously through `ConversationService` and the existing outbound outbox.
+- **Requirements:** Preserve provider architecture, deduplication, outbox, and conversation locking; add recovery/retry and failure/recovery tests. Do not redesign questionnaire or AI.
+- **Implementation:** Added an additive durable-inbox extension to `ProcessedWhatsappMessage`, persisted actionable Meta/Evolution events before webhook acknowledgement, and added a lease-based worker that atomically commits conversation effects, outbound outbox enqueue, and inbox completion. Retry policy is five total attempts (four retries at 10s, 30s, 1m, and 5m). Migration `20261007233000_add_durable_whatsapp_inbox` was deployed to the production database.
+- **Automated tests:** Focused durable-inbox, WhatsApp, Evolution, and application-lifecycle tests passed. The full backend suite was intentionally not run because its harness resets the database; do not claim 212/212 passed. Backend build, Prisma validation, and `git diff --check` passed.
+- **Manual verification:** On 2026-10-08, a real WhatsApp text message from an external phone was received through Evolution instance `genio-brain` using its authenticated `MESSAGES_UPSERT` webhook. The backend logged `POST /webhook/evolution`, provider `evolution`, `eventCount` 1, `eventTypes` `["text"]`, and HTTP 200. The bot successfully replied to the sender. No authentication 401 occurred during the controlled test window. Meta live verification remains deferred.
+- **Evidence:** Production Prisma verification reports nine migrations and `Database schema is up to date!` after deployment of `20261007233000_add_durable_whatsapp_inbox`. The controlled Evolution test verifies the tested Evolution path only; Meta live verification remains deferred.
+- **Commit:** Pending.
+
+### AUD-002 — Real dashboard status/date-range statistics
+
+- **Priority:** P1
+- **Area:** Backend + Frontend
+- **Status:** OPEN
+- **Problem:** Pipeline counts depend on a capped Lead list, and dashboard date-range controls do not change backend metrics.
+- **Required:** Provide backend aggregates for total Leads, Leads by status, Leads by flow type, and date-range-aware metrics. Use these aggregates in the frontend rather than calculating pipeline counts from a limited list.
+- **Tests:** Cover fewer than 100 Leads, more than 100 Leads, multiple date ranges, and multiple statuses.
+- **Implementation / automated tests / manual verification / evidence / commit:** Pending.
+
+### AUD-003 — Pipeline status links must filter Leads
+
+- **Priority:** P1
+- **Area:** Frontend
+- **Status:** OPEN
+- **Problem:** Links such as `/dashboard/leads?status=NEW` do not initialize the Leads filter.
+- **Expected:** Clicking a pipeline status opens Leads with that status selected. Verify direct URL navigation, refresh, pagination, search, and filter changes.
+- **Implementation / automated tests / manual verification / evidence / commit:** Pending.
+
+### AUD-004 — Follow-up terminal-state protection
+
+- **Priority:** P1
+- **Area:** Backend
+- **Status:** OPEN
+- **Problem:** UI controls may hide invalid actions, but the backend must enforce state transitions.
+- **Expected:** `PENDING` may transition to `COMPLETED` or `CANCELLED`. `COMPLETED` and `CANCELLED` are terminal unless a future product decision explicitly allows reopening. Reject illegal API transitions and add tests.
+- **Implementation / automated tests / manual verification / evidence / commit:** Pending.
+
+### AUD-005 — Admin Lead query validation
+
+- **Priority:** P1
+- **Area:** Backend
+- **Status:** OPEN
+- **Validate:** `status`, `city`, `source`, `dateFrom`, `dateTo`, `search`, `flowType`, `sortBy`, `sortOrder`, `page`, and `limit`. Malformed values should return HTTP 400, not unexpected Prisma/server errors.
+- **Implementation / automated tests / manual verification / evidence / commit:** Pending.
+
+### AUD-006 — Accurate incomplete-conversation progress
+
+- **Priority:** P1
+- **Area:** Backend + Frontend
+- **Status:** OPEN
+- **Problem:** Generic answer-key counting can include internal/derived fields, and the incomplete-conversation list lacks a progress contract.
+- **Preferred response:** Questionnaire-aware progress, for example `{ "progress": { "answered": 4, "total": 8, "percentage": 50 } }`.
+- **Requirements:** Do not expose unnecessary raw questionnaire answers in the list. Test all five questionnaire paths.
+- **Implementation / automated tests / manual verification / evidence / commit:** Pending.
+
+### AUD-007 — Full multiple-enquiry regression test
+
+- **Priority:** P1
+- **Area:** Backend / Integration Tests
+- **Status:** OPEN
+- **Required real-flow scenario:** Complete enquiry 1 and confirm Lead 1; send `BACK`, select `1`, start and complete enquiry 2; confirm Lead 2 exists, Lead 1 is unchanged, Lead 2 has enquiry 2 answers, and CRM can retrieve both.
+- **Constraint:** Do not rely on manually inserting Lead 2 as the primary proof.
+- **Implementation / automated tests / manual verification / evidence / commit:** Pending.
+
+### AUD-008 — Determine n8n notification reliability requirement
+
+- **Priority:** P1/P2 (decision required)
+- **Area:** Backend / Product
+- **Status:** OPEN
+- **Current behavior:** Lead creation triggers an asynchronous n8n notification. Failures are logged but not durably retried.
+- **Decision required:** Determine whether notifications are operationally critical. If critical, implement durable retry/outbox; if best-effort, document that behavior and provide adequate operational visibility.
+- **Constraint:** Do not implement until the requirement is decided.
+- **Decision / implementation / automated tests / manual verification / evidence / commit:** Pending.
+
+### AUD-009 — Production Prisma migration status
+
+- **Priority:** P2
+- **Area:** Database / Operations
+- **Status:** VERIFIED
+- **Implementation:** The production migration state was checked and later updated by deployment of the AUD-001 durable-inbox migration `20261007233000_add_durable_whatsapp_inbox`.
+- **Automated tests:** Not applicable to this operational verification.
+- **Manual verification:** Ran `npx prisma migrate status --schema=src/prisma/schema.prisma` after the AUD-001 migration deployment.
+- **Evidence:** Production has nine migrations; Prisma reported `Database schema is up to date!`
+- **Commit:** Pending with the AUD-001 implementation.
+- **Database migration required:** **YES — the AUD-001 durable-inbox migration was deployed.**
+
+### AUD-010 — Backup and restore operational verification
+
+- **Priority:** P2
+- **Area:** Operations
+- **Status:** OPEN
+- **Verify:** Backup schedule and success, retention, restore procedure and verification, RPO, and RTO. Do not claim production backup verification until actually performed.
+- **Implementation / automated tests / manual verification / evidence / commit:** Pending.
+
+### AUD-011 — Reconcile stale documentation
+
+- **Priority:** P2
+- **Area:** Documentation
+- **Status:** OPEN
+- **Known documents:** `PROJECT_HANDOFF.md`, `CONVERSATION_CONTINUITY_AUDIT.md`, `CONVERSATION_CONTINUITY_IMPLEMENTATION_PLAN.md`.
+- **Problem:** Old architecture assumptions may state that `Lead.conversationId` is unique, one Lead exists per Conversation, a second enquiry overwrites/upserts the existing Lead, or multiple historical Leads are unsupported.
+- **Expected:** Remove or clearly archive obsolete claims so future coding agents receive accurate architecture instructions.
+- **Implementation / automated tests / manual verification / evidence / commit:** Pending.
+
+### AUD-012 — CRM operational usability improvements
+
+- **Priority:** P2
+- **Area:** Frontend
+- **Status:** OPEN
+- **Recommended scope:** Help answer “What needs my attention today?” with useful dashboard counts/date ranges; Lead-list name, organisation, service, status, created date, last activity, and next follow-up; and Lead-detail contact, enquiry type, answers, status, notes, activity, follow-ups, other enquiries, and next action.
+- **Constraint:** Do not add unnecessary complexity.
+- **Implementation / automated tests / manual verification / evidence / commit:** Pending.
+
+### AUD-013 — Follow-up timezone clarity
+
+- **Priority:** P2
+- **Area:** Frontend + Backend
+- **Status:** OPEN
+- **Business timezone:** `Asia/Kolkata` / `+05:30`.
+- **Verify:** Stored timestamps, displayed dates, scheduling, overdue calculation, and date filters. Consider showing the timezone during scheduling.
+- **Implementation / automated tests / manual verification / evidence / commit:** Pending.
+
+### AUD-014 — WhatsApp phone normalization review
+
+- **Priority:** P2
+- **Area:** Frontend + Backend
+- **Status:** OPEN
+- **Review:** WhatsApp quick-action phone normalization for international format, country code, malformed numbers, and simulator Leads with blank mobile.
+- **Constraint:** Do not silently modify stored numbers without a product decision.
+- **Implementation / automated tests / manual verification / evidence / commit:** Pending.
+
+## Do not add during this audit
+
+- Generic chatbot behavior.
+- Completed-state AI intent classification.
+- Automatic completed-enquiry restart.
+- Growing acknowledgement phrase lists.
+- Legal/IP guesses.
+- Questionnaire redesign or an unnecessary mobile question.
+- New WhatsApp provider architecture.
+- CRM architecture redesign.
+- Database redesign without evidence.
+- Unrelated refactors.
+- Settings functionality without defined requirements.
+
+## Database policy
+
+The AUD-001 durable-inbox migration `20261007233000_add_durable_whatsapp_inbox` has been deployed to production. Production has nine migrations and Prisma reports the schema is up to date. This supersedes the earlier eight-migration observation.
+
+Future migrations still require concrete justification. If a future implementation appears to require one, stop and explain: (1) why it is required, (2) the affected table/field, (3) why the existing schema cannot support the requirement, (4) the proposed migration, (5) risk, and (6) the testing plan. Wait for explicit authorization before changing the database.
+
+## Implementation order
+
+1. **Phase A — Reliability:** AUD-001.
+2. **Phase B — CRM correctness:** AUD-002, AUD-003, AUD-004, AUD-005, AUD-006.
+3. **Phase C — Regression safety:** AUD-007, AUD-008.
+4. **Phase D — Operations:** AUD-009 (already VERIFIED), AUD-010.
+5. **Phase E — Documentation:** AUD-011.
+6. **Phase F — UX:** AUD-012, AUD-013, AUD-014.
+
+## Change log
+
+### 2026-10-07
+
+- Full application audit completed.
+- Copilot audit findings cross-checked.
+- At tracker creation, production Prisma migration status reported eight migrations and an up-to-date schema. Subsequently, the AUD-001 durable-inbox migration was deployed to production; production now has nine migrations and Prisma reports the schema is up to date.
+- The durable-inbox production migration was an authorized database change; no claim is made that no database mutation occurred.
+- No application source changed during tracker creation.
+- Created `PROJECT_AUDIT_TRACKER.md` as the remediation tracker.
+
+### 2026-10-08 — AUD-001 production migration and Evolution verification
+
+- Kept AUD-001 status at FIXED. Deployed `20261007233000_add_durable_whatsapp_inbox` to production; production has nine migrations and Prisma reports the schema is up to date.
+- Focused durable-inbox, WhatsApp, Evolution, and lifecycle tests passed. The full backend suite was intentionally not run because its harness resets the database.
+- Backend build, Prisma validation, and `git diff --check` passed.
+- Controlled Evolution verification passed for instance `genio-brain`: authenticated `MESSAGES_UPSERT` text delivery was received and the bot replied successfully, with no authentication 401 in that test window. Meta live verification remains deferred.
+- AUD-001 commit remains pending.

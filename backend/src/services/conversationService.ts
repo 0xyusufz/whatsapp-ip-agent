@@ -140,11 +140,40 @@ export class ConversationService {
       return '';
     }
 
-    for (const lead of result.notifications) {
-      n8nNotifier.notifyNewLead(lead).catch(() => {});
-    }
+    this.notifyNewLeads(result.notifications);
 
     return result.response;
+  }
+
+  async handleRecordedTextInTransaction(
+    db: Prisma.TransactionClient,
+    externalUserId: string,
+    messageId: string,
+    text: string,
+    now = new Date()
+  ): Promise<any[]> {
+    await db.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${'whatsapp:' + externalUserId}, 0))`;
+    const result = await this.handleMessageInTransaction(
+      'whatsapp',
+      externalUserId,
+      text,
+      now,
+      db
+    );
+    if (result.response) {
+      await whatsappOutboundMessageRepository.create({
+        inboundMessageId: messageId,
+        waId: externalUserId,
+        text: result.response
+      }, db);
+    }
+    return result.notifications;
+  }
+
+  notifyNewLeads(leads: any[]): void {
+    for (const lead of leads) {
+      n8nNotifier.notifyNewLead(lead).catch(() => {});
+    }
   }
 
   private async handleMessageInTransaction(

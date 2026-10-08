@@ -1,10 +1,10 @@
 # WhatsApp IP Agent — Project Handoff
 
 **Document purpose:** Living, durable context for any agent taking over this repository.
-**Last updated:** 2026-10-02 20:18 (+05:30)
+**Last updated:** 2026-10-08 10:09 (+05:30)
 **Repository:** `0xyusufz/whatsapp-ip-agent`
 **Current branch:** `main`
-**Current HEAD:** `cc63ea8dfb498227024d18b126efe22d69c48bbb`
+**Current HEAD:** `8160b376979594f0fb69cde30dd2f14e62089b96`
 **Remote state:** `origin/main` points to the same commit.
 
 > This document describes the current repository and working-tree state. It is not permission to commit, push, deploy, modify production, or alter the database.
@@ -40,7 +40,7 @@ If a future agent changes a file, it must update this document before finishing.
 
 The project is a deterministic WhatsApp IP enquiry agent for GenioBrain IP Solution. The questionnaire engine, PostgreSQL persistence, Meta integration, Evolution integration, admin dashboard, n8n notification path, Docker/Caddy deployment, outbound outbox, retry logic, and production-hardening foundations are already implemented.
 
-The completed-conversation contract, Evolution webhook test synchronization work, WhatsApp sender-mobile change, frontend CRM UX pass, local HTTPS/API development setup, Phase 2 persisted Lead status capability, and Phase 3 persistent CRM Follow-ups are implemented and locally verified. All changes remain intentionally uncommitted pending final authorization. No commit or push has been made.
+The completed-conversation contract, Evolution webhook test synchronization work, WhatsApp sender-mobile change, frontend CRM UX pass, local HTTPS/API development setup, persisted Lead status capability, and persistent CRM Follow-ups are implemented. The AUD-001 durable inbound inbox is implemented, and the Evolution webhook integration has now passed a controlled production verification. Current AUD-001 source/test and Evolution Compose changes remain uncommitted. The full backend test suite was intentionally not run for AUD-001 because its test harness resets the database. No commit or push has been made for this current work.
 
 The current uncommitted CRM correction also supports multiple independent enquiry
 records per Conversation. The one-to-many relation is represented by the
@@ -57,87 +57,50 @@ The most important current product rule is:
 Current status:
 
 ```text
- M backend/src/engine/answerDecoder.ts
- M backend/src/engine/questions.ts
+ M PROJECT_HANDOFF.md
+ M backend/src/app.ts
  M backend/src/prisma/schema.prisma
- M backend/src/routes/admin.ts
- M backend/src/services/adminFollowUpService.ts
- M backend/src/services/adminLeadService.ts
+ M backend/src/routes/whatsapp.ts
  M backend/src/services/conversationService.ts
- M backend/test/admin.test.ts
- M backend/test/answerDecoder.test.ts
- M backend/test/db.test.ts
- M backend/test/n8n.test.ts
- M backend/test/simulator.test.ts
- M frontend/.gitignore
- M frontend/package.json
- M frontend/src/app/dashboard/conversations/[id]/page.tsx
- M frontend/src/app/dashboard/conversations/page.tsx
- M frontend/src/app/dashboard/layout.tsx
- M frontend/src/app/dashboard/leads/[id]/page.tsx
- M frontend/src/app/dashboard/follow-ups/page.tsx
- M frontend/src/app/dashboard/page.tsx
- M frontend/src/app/globals.css
- M frontend/src/app/login/page.tsx
- M frontend/src/lib/api.ts
- M frontend/src/lib/formatters.ts
- M frontend/src/types/index.ts
-?? backend/src/prisma/migrations/20261002202000_add_lead_status/
-?? backend/src/prisma/migrations/20261002203600_add_follow_ups/
-?? frontend/src/app/api/
-?? frontend/src/app/dashboard/follow-ups/
-?? frontend/src/app/dashboard/leads/page.tsx
-?? frontend/src/app/dashboard/settings/
+ M backend/test/evolution.test.ts
+ M backend/test/whatsapp.test.ts
+ M docker-compose.prod.yml
+?? PROJECT_AUDIT_TRACKER.md
+?? backend/src/db/repositories/whatsappInboundMessageRepository.ts
+?? backend/src/prisma/migrations/20261007233000_add_durable_whatsapp_inbox/
+?? backend/src/services/whatsappInboundProcessingService.ts
+?? backend/test/appLifecycle.test.ts
+?? backend/test/whatsappInboundProcessing.test.ts
 ```
 
 There are:
 
 - no staged changes;
-- one untracked migration directory and four untracked frontend route directories/filesets;
-- no local commits ahead of `origin/main`;
-- `PROJECT_HANDOFF.md` is tracked and modified.
+- no local commits ahead of `origin/main`; `main` is currently up to date with `origin/main`;
+- the durable-inbox implementation, its migration/tests, the Evolution Compose setting, and `PROJECT_AUDIT_TRACKER.md` are uncommitted;
+- `PROJECT_HANDOFF.md` is tracked and modified by this handoff update.
 
-Current diff includes the existing backend changes, the frontend CRM changes, and this modified handoff document; use `git diff --stat` during final review for exact insertion/deletion counts.
+The current tracked source/config diff before this handoff update is limited to the seven modified files listed above. The six untracked implementation/test/tracker paths are listed above. No files other than `PROJECT_HANDOFF.md` are changed by this handoff update.
 
 The current uncommitted files are:
 
 | File | Role | Scope |
 |---|---|---|
-| `backend/src/engine/answerDecoder.ts` | Dashboard answer decoding | Preserve the persisted mobile label |
-| `backend/src/engine/questions.ts` | Questionnaire graph | Skip the user-facing mobile question |
-| `backend/src/services/conversationService.ts` | Production conversation orchestration | Completed behavior and WhatsApp sender mobile population |
-| `backend/src/prisma/schema.prisma` | Prisma data model | Persisted `LeadStatus` enum with `NEW` default |
-| `backend/src/prisma/migrations/20261002202000_add_lead_status/migration.sql` | New migration | Adds the Lead status enum and non-null `NEW` column |
-| `backend/src/prisma/migrations/20261002203600_add_follow_ups/migration.sql` | New migration | Adds persistent FollowUps and status enum |
-| `backend/src/routes/admin.ts` | Protected admin API | Validated `PATCH /admin/leads/:id/status` |
-| `backend/src/services/adminFollowUpService.ts` | Admin Follow-up data access | Protected Follow-up listing, creation, rescheduling, completion, and cancellation |
-| `backend/src/services/adminLeadService.ts` | Admin Lead data access | Reads and updates persisted Lead status |
-| `backend/test/admin.test.ts` | Admin API regression tests | Status authentication, transitions, validation, and not-found coverage |
-| `backend/test/answerDecoder.test.ts` | Decoder regression test | Updated shared-field labels |
-| `backend/test/continuity.test.ts` | Focused continuity tests | Completed-state contract |
-| `backend/test/db.test.ts` | Database integration test | Persistence contract and WhatsApp sender mobile coverage |
-| `backend/test/evolution.test.ts` | Evolution webhook tests | Event-specific async synchronization |
-| `backend/test/n8n.test.ts` | n8n integration test | Updated questionnaire completion sequence |
-| `backend/test/simulator.test.ts` | Simulator integration test | Updated questionnaire completion sequence |
-| `frontend/src/app/dashboard/follow-ups/page.tsx` | CRM Follow-ups workspace | Real loading/error/empty states and Follow-up actions |
-| `frontend/src/app/dashboard/leads/[id]/page.tsx` | Lead detail workspace | Compact persisted Follow-up section |
-| `frontend/src/types/index.ts` | Frontend API types | FollowUp and status types |
+| `backend/src/app.ts` | Backend lifecycle | Starts and stops the durable inbound processor alongside existing WhatsApp delivery lifecycle |
+| `backend/src/prisma/schema.prisma` | Prisma model | Extends `ProcessedWhatsappMessage` for durable inbox state, normalized event, attempts, lease, retry time, and error |
+| `backend/src/routes/whatsapp.ts` | Meta/Evolution webhooks | Persists actionable inbound events before acknowledgement; validates actionable identifiers |
+| `backend/src/services/conversationService.ts` | Conversation processing | Processes an already-recorded text event transactionally without adding a second deduplication marker |
+| `backend/src/db/repositories/whatsappInboundMessageRepository.ts` | New inbox repository | Enqueues, claims, fences, and schedules durable inbound records |
+| `backend/src/services/whatsappInboundProcessingService.ts` | New inbox worker | Processes pending/reclaimable events and applies retries/terminal failure handling |
+| `backend/src/prisma/migrations/20261007233000_add_durable_whatsapp_inbox/migration.sql` | New additive migration | Adds durable inbox columns/indexes; existing rows default to completed |
+| `backend/test/whatsapp.test.ts` | Meta webhook tests | Durable persistence, invalid identifiers, and webhook behavior |
+| `backend/test/evolution.test.ts` | Evolution webhook tests | Durable persistence and Evolution webhook behavior |
+| `backend/test/whatsappInboundProcessing.test.ts` | New inbox tests | Claim/retry/recovery/fencing and processing behavior |
+| `backend/test/appLifecycle.test.ts` | New lifecycle test | Verifies inbound processor startup, provider/logger wiring, and shutdown order |
+| `docker-compose.prod.yml` | Production Evolution service configuration | Disables the global webhook; instance-specific `genio-brain` webhook is unchanged |
+| `PROJECT_AUDIT_TRACKER.md` | Audit tracker | Records AUD-001 as FIXED, not VERIFIED |
 
-Do not discard these changes without reviewing them. Do not modify unrelated user work.
-
-The current final audit also includes:
-
-- `backend/src/prisma/migrations/20261003090000_remove_lead_conversation_unique/migration.sql`
-  as an untracked migration directory containing only the unique-index removal
-  and replacement non-unique index creation;
-- no staged changes, commits, pushes, or deployments;
-- pre-existing untracked scratch files `tsx` and
-  `whatsapp-ip-agent-backend@1.0.0`, which remain untouched.
-
-The local development database has received all seven migrations through
-`20261003090000_remove_lead_conversation_unique`; the local test database was
-reset by the test harness and currently contains zero CRM rows. No production
-or AWS database was touched.
+Do not discard these changes without reviewing them. Do not modify unrelated user work. No commit or push has been made.
 
 ## 3. Recent committed history
 
@@ -465,11 +428,14 @@ Existing migrations:
 backend/src/prisma/migrations/20260928110740_init/migration.sql
 backend/src/prisma/migrations/20260929070235_add_whatsapp_message_dedup/migration.sql
 backend/src/prisma/migrations/20261002004500_add_whatsapp_outbound_messages/migration.sql
+backend/src/prisma/migrations/20261007233000_add_durable_whatsapp_inbox/migration.sql
 ```
 
 The first two migration SQL files were required to remain byte-for-byte unchanged during Phase 9 tracking work.
 
 The outbound migration creates `whatsapp_outbound_messages`.
+
+The durable-inbox migration `20261007233000_add_durable_whatsapp_inbox` was deployed to the production database. Production has nine migrations, and Prisma subsequently reported the database schema is up to date.
 
 Production Compose has a one-shot `backend-migrate` service that runs:
 
@@ -545,17 +511,20 @@ Evolution Compose details:
 - separate Evolution PostgreSQL database named `evolution`;
 - Redis 7 Alpine;
 - internal webhook URL: `http://backend:3000/webhook/evolution`;
+- controlled production verification used the connected `genio-brain` instance webhook for `MESSAGES_UPSERT` with the required custom-header name; the Compose global webhook is now disabled;
 - production API key/instance values are host-only configuration.
 
 ### Webhook route
 
 `backend/src/routes/whatsapp.ts`:
 
-- acknowledges valid webhook requests with HTTP 200 quickly;
-- processes the event asynchronously;
-- creates unsupported-media outbox records transactionally;
-- deduplicates WhatsApp message IDs;
-- invokes outbound delivery.
+- authenticates and normalizes actionable Meta/Evolution events;
+- commits actionable normalized events to the durable inbox before returning HTTP 200;
+- wakes the backend-owned inbound worker after acknowledgement;
+- preserves ignored-event behavior for statuses, reactions, fromMe, and irrelevant Evolution events;
+- deduplicates using the existing inbound message ID primary key.
+
+`backend/src/services/whatsappInboundProcessingService.ts` claims durable inbox rows with leases, processes text through `ConversationService`, enqueues outbound replies in the same transaction as conversation effects and inbox completion, retries recoverable failures, and records terminal failures for operational visibility. Network delivery remains in the existing outbound delivery service, outside that transaction.
 
 ## 9. Outbound outbox
 
@@ -704,30 +673,37 @@ before deleting application data.
 
 ## 14. Known validation results
 
-Latest known focused results:
+AUD-001 durable inbound processing:
 
 | Validation | Result |
 |---|---|
-| Continuity suite | 13 passed |
-| Simulator suite | 10 passed |
-| DB suite | 13 passed |
+| Durable inbound focused tests | Passed |
+| Application lifecycle focused test | Passed |
+| Additive Prisma durable-inbox migration | `20261007233000_add_durable_whatsapp_inbox` deployed successfully to production; production has nine migrations and Prisma subsequently reported the schema up to date |
 | Backend build | Passed |
 | Prisma validation | Passed |
 | `git diff --check` | Passed |
-| Focused answer-decoder, DB, n8n, and simulator tests after mobile change | Passed |
-| Unsupported-media Evolution test in isolation | Passed |
-| Meta-provider Evolution test in isolation | Passed |
-| Full Evolution suite | 13/13 passed in 13 repeated sequential runs after event-specific synchronization |
-| Latest full backend `npm test` after mobile change | Passed; all backend test files completed successfully |
-| Evolution suite rerun independently after that failure | 13/13 passed |
-| WhatsApp outbound delivery suite | 10/10 passed, including explicit retryable failure test |
-| Backend build after delivery investigation | Passed |
+| Full backend test suite for AUD-001 changes | Intentionally not run because the suite's test harness resets the database |
 
-The latest full `npm test` result after all current changes passed.
+Evolution controlled production verification:
+
+| Check | Result |
+|---|---|
+| Active provider and Evolution API version | Evolution; v2.3.7 |
+| Connected Evolution instance | `genio-brain` |
+| Instance-specific webhook | Enabled for `MESSAGES_UPSERT`; required `x-evolution-webhook-secret` header configured |
+| Global webhook diagnosis and configuration | Global webhook was enabled and generated unauthenticated deliveries; `docker-compose.prod.yml` changed `WEBHOOK_GLOBAL_ENABLED` from `"true"` to `"false"` |
+| Updated service verification | Evolution service restarted; running container reported `WEBHOOK_GLOBAL_ENABLED=false` and was healthy |
+| Controlled message after change | Authenticated `MESSAGES_UPSERT` text for `genio-brain` was received; backend parsed it and returned HTTP 200; no authentication 401 appeared during that controlled test window; bot reply was correct |
+| Evolution webhook authentication/integration verification | **VERIFIED for the controlled Evolution test** |
+
+Meta production/live verification has not been performed. No live Meta test was sent during this work; it is intentionally deferred. Do not treat the test synchronization issue below as evidence that the Meta provider itself is broken.
 
 ## 15. Current test blocker
 
-There is no active test blocker. The final full backend `npm test` passed all test files, the focused admin suite passed, the independent Evolution suite passed 13/13, the backend build passed, Prisma validation passed, and the frontend lint/build passed. The frontend lint warning in `frontend/src/lib/api.ts` remains pre-existing and non-failing.
+The full backend suite was not run for the AUD-001 implementation because its harness resets the database. Focused durable-inbox and lifecycle tests passed, as did backend build, Prisma validation, and `git diff --check`.
+
+A separate Evolution test-suite issue remains pending: the Meta-provider outbound test can fail due to asynchronous lifecycle/test synchronization when Meta is active. This is a test synchronization issue and is not evidence that the Meta provider itself is broken. The Meta live path and this remaining test synchronization issue require separate verification/fix.
 
 Phase 2 local Docker verification passed:
 
@@ -740,59 +716,35 @@ Phase 2 local Docker verification passed:
 
 The local test database was reset only through the existing test reset utility before running isolated/full tests. No application production data was deleted.
 
-Historical context: the previously requested test was:
+Historical context: the affected test is:
 
 ```text
 backend/test/evolution.test.ts
 uses Meta outbound provider for Evolution inbound while Meta is active
 ```
 
-It now waits for both:
-
-- the outbound row for `evolution-meta-outbound-1` to reach `sent`;
-- a matching `whatsappClient.sendTextMessage` call for `15551112222@s.whatsapp.net` and `mock response`.
-
-The final assertion selects that matching provider call instead of assuming the first global mock call belongs to this event.
-
-The fixed Meta-provider test passes in isolation and in its full-suite position.
-
-The complete Evolution suite was intermittently failing because tests could finish before their own fire-and-forget webhook processing had reached a definitive event-specific delivery state. This issue is resolved. The webhook tests now use staged event-specific synchronization:
-
-- near-1 MiB event: `evolution-large-body-1` processed row, outbound row, `sent` status, and matching Meta provider call;
-- Meta-provider event: `evolution-meta-outbound-1` outbound row, `sent` status, and matching provider call;
-- unsupported-media event: `evolution-image-1` processed row, outbound row, `sent` status, and matching unsupported-response provider call.
-
-This avoids unrelated asynchronous activity, global mock call counts, and `mock.calls[0]` assumptions. The full Evolution suite passed 13/13 in 13 repeated sequential runs.
-
-The broader lifecycle design rationale remains documented because webhook processing is fire-and-forget:
-
-- webhook routes return HTTP 200 before fire-and-forget processing finishes;
-- dispatcher/provider mocks are shared within the suite;
-- cleanup/reset can race with prior asynchronous processing;
-- global mock call counts are sensitive to previous tests;
-- the correct synchronization must be tied to each test’s own inbound message ID, outbound row, and provider call;
-- each test must synchronize on its own inbound message ID, outbound row, and provider call.
-
-The remaining next step is final diff review and explicit commit authorization only.
+The remaining failure is associated with asynchronous lifecycle/test synchronization when the test runs with Meta active. Continue to diagnose the synchronization behavior without concluding that the Meta provider implementation is defective. Keep any reruns isolated and do not run the database-resetting full suite without authorization.
 
 ## 16. Immediate next work
 
-1. Review the complete diff and confirm the Phase 2 files are limited to the schema, new migration, admin service/route, focused tests, frontend status integration, and handoff update in addition to prior intentional work.
-2. Confirm no secrets, scratch files, PDFs, provider changes, AI changes, questionnaire changes, n8n changes, Docker/Caddy changes, or production deployment changes were introduced by Phase 2.
-3. Do not commit or push without separate authorization.
-4. No further validation is currently required; the final verified commands were:
+1. Review the current AUD-001 and Evolution Compose diffs, then commit and push only after receiving explicit authorization. The Evolution integration has passed the controlled production test described above; Meta live verification remains deferred.
+2. After the current work is committed and pushed, continue with **AUD-002 — Dashboard aggregates**. It was inspected read-only and is classified **NEEDS-FIX**. Do not implement it before the current work is committed/pushed.
+3. AUD-002 confirmed issues:
+   - Pipeline/status totals are calculated from a maximum 100-row Lead page, while Total Leads uses an uncapped backend aggregate.
+   - Dashboard date-range controls do not affect API requests or aggregate results.
+4. Do not commit, push, or begin AUD-002 implementation without the applicable authorization.
+
+AUD-001 verification commands/results:
 
 ```bash
-cd backend
-npm test
-npm run build
-npx prisma validate --schema src/prisma/schema.prisma
-cd ..
-git diff --check
+focused durable inbound tests       # passed
+focused application lifecycle test  # passed
+npm run build                       # passed
+prisma validate --schema=src/prisma/schema.prisma  # passed
+git diff --check                    # passed
 ```
 
-5. Review the complete diff.
-6. Stop and report results. Do not commit or push unless separately authorized.
+The full backend test suite was intentionally not run for AUD-001 because the test harness resets the database.
 
 ## 17. Phase history and current phase status
 
@@ -852,7 +804,7 @@ ops/backup/restore.sh
 ops/backup/verify-restore.sh
 ```
 
-Do not claim AWS backups, AWS migration state, Evolution QR/session state, TLS, or live service health are verified from this repository. Those facts are currently unknown unless checked directly on the VPS.
+Do not infer AWS backups, AWS migration state, Evolution QR/session state, TLS, or general live service health from repository files. The controlled Evolution v2.3.7 verification recorded in section 14 is an explicit exception for the tested instance/webhook/message path only; it does not establish broader deployment or Meta live health.
 
 ## 19. AWS/deployment facts
 
@@ -868,15 +820,15 @@ The repository does not establish the current:
 - Docker/Compose version;
 - live container state;
 - Evolution QR/connection state;
-- actual production migration table.
+- broader production migration history beyond the verified count/status in section 14.
 
-These are **UNKNOWN** from repository evidence.
+These are **UNKNOWN** from repository evidence, except for the nine-migration/up-to-date Prisma status and the narrow Evolution v2.3.7 instance/webhook/controlled-message observations explicitly recorded in section 14. Those observations do not verify the broader environment or other providers.
 
 Never include or request production credentials in a handoff document. Production secrets must remain host-only.
 
 ## 20. Scope protections
 
-For the current work, do not modify:
+For completed-conversation behavior and future changes outside their approved scope, preserve:
 
 - questionnaire engine;
 - questionnaire wording or flow;
@@ -907,13 +859,13 @@ Do not add:
 
 ## 21. Commit/push/deploy policy
 
-Current work must remain uncommitted and unpushed until:
+Current source, migration, test, and Compose changes remain uncommitted and unpushed until:
 
-1. the Evolution test issue is fixed;
-2. the full backend test suite passes sequentially;
-3. build, Prisma validation, and `git diff --check` pass;
-4. the exact diff is reviewed;
-5. explicit authorization is given to commit.
+1. the exact diff is reviewed;
+2. any required follow-up to the Meta-active Evolution test synchronization issue is decided;
+3. explicit authorization is given to commit and push.
+
+The full backend suite was intentionally not run for AUD-001 due to its database-reset behavior; do not state that it passed. The Evolution integration verification refers only to the controlled production test and does not complete Meta live verification.
 
 After approval, use the required commit trailer:
 
@@ -928,27 +880,40 @@ Never deploy unreviewed or uncommitted source. Deploy only the exact reviewed co
 ```text
 [ ] Read this file completely.
 [ ] Run git status --short.
-[ ] Inspect git diff -- backend/src/services/conversationService.ts.
-[ ] Inspect git diff -- backend/test/continuity.test.ts backend/test/db.test.ts.
-[ ] Inspect git diff -- backend/test/evolution.test.ts backend/test/simulator.test.ts.
-[ ] Run the Evolution Meta-provider test in isolation.
-[ ] Run the full Evolution suite.
-[ ] Fix only event-specific test synchronization if required.
-[ ] Run backend npm test sequentially.
-[ ] Run backend build.
-[ ] Run Prisma validate.
-[ ] Run git diff --check.
-[ ] Confirm only intended files changed.
+[ ] Review the uncommitted AUD-001 implementation, additive migration, focused tests, and Evolution Compose change.
+[ ] Preserve the verified Evolution instance webhook configuration; do not expose secrets.
+[ ] Keep Meta live verification deferred; assess the Meta-active Evolution test synchronization issue separately.
 [ ] Do not commit or push without authorization.
+[ ] After the current work is committed/pushed, begin the read-only/authorized AUD-002 workflow; do not implement AUD-002 early.
 ```
 
 ## 23. Bottom line
 
-The repository is a production-tested deterministic WhatsApp IP enquiry agent with Meta and Evolution support. The finalized completed-enquiry safety behavior and Evolution test synchronization work are implemented and validated. The working tree is intentionally not clean because the five reviewed changes and this handoff document remain uncommitted pending final authorization.
+The repository is a deterministic WhatsApp IP enquiry agent with Meta and Evolution support. AUD-001 durable inbound processing is implemented; its migration was deployed and migration status verified up to date. Focused inbound and lifecycle tests, backend build, Prisma validation, and `git diff --check` passed. The full backend suite was intentionally not run because it resets the database.
 
-There is no active Evolution test blocker. The next agent should perform any remaining final repository-state review, preserve the validated changes, and stop before commit or push unless explicitly authorized.
+The Evolution webhook authentication/integration passed a controlled production verification after disabling the global webhook; this does not verify the Meta live path. A separate Meta-active Evolution test synchronization issue remains pending and is not evidence of a broken Meta provider. AUD-002 is the next audit item after the current work is committed/pushed; its status is NEEDS-FIX for capped pipeline totals and ineffective date-range controls. Current work remains uncommitted and unpushed.
 
 ## 24. Change log
+
+### 2026-10-08 10:09 (+05:30)
+
+- Corrected AUD-001 documentation to state that `20261007233000_add_durable_whatsapp_inbox` was deployed to the production database; production has nine migrations and Prisma reports the schema is up to date.
+- Confirmed the full backend suite was intentionally not run; no 212/212 result is claimed for AUD-001.
+- Kept AUD-001 status FIXED and commit pending. Recorded the controlled authenticated `genio-brain` `MESSAGES_UPSERT` text test and successful bot reply; Meta live verification remains deferred.
+- Updated AUD-009 and the database policy to reflect the production migration while retaining concrete-justification and explicit-authorization requirements for future migrations.
+- Documentation-only update to `PROJECT_AUDIT_TRACKER.md` and `PROJECT_HANDOFF.md`; no other files were changed in this task. No commit or push was performed.
+
+### 2026-10-08 10:00 (+05:30)
+
+- Updated the current Git state to the actual `main` checkout at `8160b376979594f0fb69cde30dd2f14e62089b96`; there are no staged changes or local commits ahead of `origin/main`.
+- Recorded AUD-001 durable inbox implementation, successful migration deployment and subsequent up-to-date migration status, focused inbound/lifecycle tests, backend build, Prisma validation, and `git diff --check`.
+- Clarified that migration `20261007233000_add_durable_whatsapp_inbox` was deployed to the production database; production has nine migrations and Prisma reports the schema is up to date. The previous test-database-only characterization was incorrect.
+- Explicitly recorded that the full backend suite was intentionally not run because its harness resets the database.
+- Recorded controlled Evolution v2.3.7 production verification: connected `genio-brain` instance webhook remained enabled for `MESSAGES_UPSERT` with the required custom-header name; the global webhook was disabled in production Compose, the service restarted and healthy, and a controlled message was parsed/acknowledged with HTTP 200 and a correct bot reply without an authentication 401 in that test window. No secret values are recorded.
+- Marked the Evolution webhook authentication/integration verification as VERIFIED only for that controlled test. Meta live verification remains deferred.
+- Preserved the separate Meta-active Evolution outbound test synchronization issue as pending test/lifecycle synchronization work, not evidence that the Meta provider is broken.
+- Recorded AUD-002 as the next audit item after current work is committed/pushed, classified NEEDS-FIX for capped status totals and date-range controls that do not affect API/aggregate results. No AUD-002 implementation was performed.
+- This handoff-only update did not change production code, tests, Docker/Compose, environment files, database, or migrations. No commit or push was performed.
 
 ### 2026-10-02 14:48 (+05:30)
 

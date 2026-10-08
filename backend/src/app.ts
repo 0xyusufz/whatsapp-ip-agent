@@ -11,6 +11,7 @@ import { whatsappRoutes } from './routes/whatsapp';
 import { isWhatsappConfigured } from './config/env';
 import { createWhatsAppProvider } from './whatsapp/providers';
 import { whatsappDeliveryService } from './services/whatsappDeliveryService';
+import { whatsappInboundProcessingService } from './services/whatsappInboundProcessingService';
 
 export function buildApp(): FastifyInstance {
   const app = Fastify({
@@ -39,7 +40,9 @@ export function buildApp(): FastifyInstance {
   if (isWhatsappConfigured()) {
     app.register(whatsappRoutes);
     app.addHook('onReady', async () => {
-      whatsappDeliveryService.start(createWhatsAppProvider());
+      const provider = createWhatsAppProvider();
+      whatsappDeliveryService.start(provider);
+      whatsappInboundProcessingService.start(provider, app.log);
     });
     app.log.info('WhatsApp integration enabled');
   } else {
@@ -47,6 +50,7 @@ export function buildApp(): FastifyInstance {
   }
 
   app.addHook('onClose', async () => {
+    await whatsappInboundProcessingService.stop();
     await whatsappDeliveryService.stop();
     await prisma.$disconnect();
   });

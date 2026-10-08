@@ -9,6 +9,9 @@ import { whatsappClient } from '../src/services/whatsappClient';
 import prisma from '../src/db/prisma';
 import { whatsappDeliveryService } from '../src/services/whatsappDeliveryService';
 import { waitFor } from './testUtils';
+import { waitForWebhookProcessing } from '../src/routes/whatsapp';
+import { whatsappInboundMessageRepository } from '../src/db/repositories/whatsappInboundMessageRepository';
+import { whatsappInboundProcessingService } from '../src/services/whatsappInboundProcessingService';
 
 describe('whatsappRoutes', () => {
   let app: FastifyInstance;
@@ -45,7 +48,8 @@ describe('whatsappRoutes', () => {
     mock.method(app.log, 'warn', () => {});
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    await waitForWebhookProcessing();
     mock.restoreAll();
   });
 
@@ -138,6 +142,72 @@ describe('whatsappRoutes', () => {
       assert.strictEqual(response.statusCode, 400);
     });
 
+    test('rejects actionable events with missing or non-string identifiers safely', async () => {
+      const invalidPayloads = [
+        {
+          name: 'missing message ID',
+          message: { from: '123456', timestamp: '123', type: 'text', text: { body: 'hello' } }
+        },
+        {
+          name: 'non-string message ID',
+          message: { from: '123456', id: 123, timestamp: '123', type: 'text', text: { body: 'hello' } }
+        },
+        {
+          name: 'missing sender ID',
+          contact: {},
+          message: { from: '123456', id: 'wamid.valid-id', timestamp: '123', type: 'text', text: { body: 'hello' } }
+        },
+        {
+          name: 'non-string sender ID',
+          contact: { wa_id: 123456 },
+          message: { from: '123456', id: 'wamid.valid-id', timestamp: '123', type: 'text', text: { body: 'hello' } }
+        }
+      ];
+
+      for (const invalid of invalidPayloads) {
+        const payloadString = JSON.stringify({
+          object: 'whatsapp_business_account',
+          entry: [{
+            id: '123',
+            changes: [{
+              field: 'messages',
+              value: {
+                messaging_product: 'whatsapp',
+                metadata: { display_phone_number: '1', phone_number_id: '2' },
+                contacts: [invalid.contact ?? { profile: { name: 'Test' }, wa_id: '123456' }],
+                messages: [invalid.message]
+              }
+            }]
+          }]
+        });
+
+        const response = await app.inject({
+          method: 'POST',
+          url: '/webhook/whatsapp',
+          headers: {
+            'content-type': 'application/json',
+            'x-hub-signature-256': signPayload(payloadString)
+          },
+          payload: payloadString
+        });
+
+        assert.strictEqual(response.statusCode, 400, invalid.name);
+        assert.strictEqual(await prisma.processedWhatsappMessage.count(), 0, invalid.name);
+        assert.strictEqual(await prisma.conversation.count(), 0, invalid.name);
+        assert.strictEqual(await prisma.whatsappOutboundMessage.count(), 0, invalid.name);
+        assert.strictEqual(
+          (conversationService as any).handleMessageInTransaction.mock.calls.length,
+          0,
+          invalid.name
+        );
+        assert.strictEqual(
+          (whatsappClient.sendTextMessage as any).mock.calls.length,
+          0,
+          invalid.name
+        );
+      }
+    });
+
     test('should return 200 and process valid text message', async () => {
       const payload = {
         object: 'whatsapp_business_account',
@@ -180,6 +250,8 @@ describe('whatsappRoutes', () => {
       const dedup = await prisma.processedWhatsappMessage.findUnique({ where: { messageId: 'wamid.test1' }});
       assert.ok(dedup !== null);
       assert.strictEqual(dedup?.waId, '123456');
+      assert.strictEqual(dedup?.status, 'COMPLETED');
+      assert.deepStrictEqual(dedup?.event, { type: 'text', text: 'hello' });
 
       const handleMessageCalls = (conversationService as any).handleMessageInTransaction.mock.calls;
       assert.strictEqual(handleMessageCalls.length, 1);
@@ -188,6 +260,22 @@ describe('whatsappRoutes', () => {
       const sendTextMessageCalls = (whatsappClient.sendTextMessage as any).mock.calls;
       assert.strictEqual(sendTextMessageCalls.length, 1);
       assert.deepStrictEqual(sendTextMessageCalls[0].arguments, ['123456', 'mock response']);
+
+      const duplicateResponse = await app.inject({
+        method: 'POST',
+        url: '/webhook/whatsapp',
+        headers: {
+          'content-type': 'application/json',
+          'x-hub-signature-256': signPayload(payloadString)
+        },
+        payload: payloadString
+      });
+      assert.strictEqual(duplicateResponse.statusCode, 200);
+      await waitForWebhookProcessing();
+      assert.strictEqual((whatsappClient.sendTextMessage as any).mock.calls.length, 1);
+      assert.strictEqual(await prisma.whatsappOutboundMessage.count({
+        where: { inboundMessageId: 'wamid.test1' }
+      }), 1);
     });
 
     test('logs only non-sensitive event metadata', async () => {
@@ -277,12 +365,174 @@ describe('whatsappRoutes', () => {
 
       assert.strictEqual(response.statusCode, 200);
 
-      await new Promise(resolve => setTimeout(resolve, 50));
+      await waitForWebhookProcessing();
       const handleMessageCalls = (conversationService as any).handleMessageInTransaction.mock.calls;
       assert.strictEqual(handleMessageCalls.length, 0);
     });
 
-    test('rolls back message deduplication when processing fails', async () => {
+    test('duplicate webhook while processing is recorded once and completes once', async () => {
+      let releaseProcessing!: () => void;
+      let signalProcessingStarted!: () => void;
+      const processingGate = new Promise<void>(resolve => { releaseProcessing = resolve; });
+      const processingStarted = new Promise<void>(resolve => { signalProcessingStarted = resolve; });
+      let processingCalls = 0;
+      const originalHandler = (conversationService as any).handleMessageInTransaction.bind(conversationService);
+      mock.method(conversationService as any, 'handleMessageInTransaction', async (...args: any[]) => {
+        processingCalls += 1;
+        signalProcessingStarted();
+        await processingGate;
+        return originalHandler(...args);
+      });
+      const payloadString = JSON.stringify({
+        object: 'whatsapp_business_account',
+        entry: [{
+          changes: [{
+            field: 'messages',
+            value: {
+              messaging_product: 'whatsapp',
+              metadata: { display_phone_number: '1', phone_number_id: '2' },
+              contacts: [{ profile: { name: 'Test' }, wa_id: '123456' }],
+              messages: [{
+                from: '123456',
+                id: 'wamid.duplicate-inflight',
+                timestamp: '123',
+                type: 'text',
+                text: { body: 'hello' }
+              }]
+            }
+          }]
+        }]
+      });
+      const request = {
+        method: 'POST' as const,
+        url: '/webhook/whatsapp',
+        headers: {
+          'content-type': 'application/json',
+          'x-hub-signature-256': signPayload(payloadString)
+        },
+        payload: payloadString
+      };
+
+      try {
+        assert.strictEqual((await app.inject(request)).statusCode, 200);
+        await processingStarted;
+        assert.strictEqual((await app.inject(request)).statusCode, 200);
+      } finally {
+        releaseProcessing();
+      }
+      await waitForWebhookProcessing();
+
+      assert.strictEqual(processingCalls, 1);
+      assert.strictEqual(await prisma.processedWhatsappMessage.count({
+        where: { messageId: 'wamid.duplicate-inflight' }
+      }), 1);
+      assert.strictEqual(await prisma.whatsappOutboundMessage.count({
+        where: { inboundMessageId: 'wamid.duplicate-inflight' }
+      }), 1);
+      assert.strictEqual((await prisma.processedWhatsappMessage.findUniqueOrThrow({
+        where: { messageId: 'wamid.duplicate-inflight' }
+      })).status, 'COMPLETED');
+    });
+
+    test('persists all actionable events in a webhook before processing the batch', async () => {
+      const payloadString = JSON.stringify({
+        object: 'whatsapp_business_account',
+        entry: [{
+          changes: [{
+            field: 'messages',
+            value: {
+              messaging_product: 'whatsapp',
+              metadata: { display_phone_number: '1', phone_number_id: '2' },
+              contacts: [{ profile: { name: 'Test' }, wa_id: '123456' }],
+              messages: [
+                { from: '123456', id: 'wamid.batch1', timestamp: '123', type: 'text', text: { body: 'hello' } },
+                { from: '123456', id: 'wamid.batch2', timestamp: '124', type: 'text', text: { body: '1' } }
+              ]
+            }
+          }]
+        }]
+      });
+
+      const response = await app.inject({
+        method: 'POST',
+        url: '/webhook/whatsapp',
+        headers: {
+          'content-type': 'application/json',
+          'x-hub-signature-256': signPayload(payloadString)
+        },
+        payload: payloadString
+      });
+      assert.strictEqual(response.statusCode, 200);
+      await waitForWebhookProcessing();
+
+      const inboxRows = await prisma.processedWhatsappMessage.findMany({
+        where: { messageId: { in: ['wamid.batch1', 'wamid.batch2'] } }
+      });
+      assert.strictEqual(inboxRows.length, 2);
+      assert.ok(inboxRows.every(row => row.status === 'COMPLETED'));
+      assert.strictEqual(await prisma.whatsappOutboundMessage.count({
+        where: { inboundMessageId: { in: ['wamid.batch1', 'wamid.batch2'] } }
+      }), 2);
+      const processingCalls = (conversationService as any).handleMessageInTransaction.mock.calls;
+      assert.deepStrictEqual(
+        processingCalls.map((call: any) => call.arguments.slice(0, 3)),
+        [
+          ['whatsapp', '123456', 'hello'],
+          ['whatsapp', '123456', '1']
+        ]
+      );
+    });
+
+    test('returns non-success when durable inbox persistence fails', async () => {
+      mock.method(whatsappInboundMessageRepository, 'enqueue', async () => {
+        throw new Error('inbox database unavailable');
+      });
+
+      const payloadString = JSON.stringify({
+        object: 'whatsapp_business_account',
+        entry: [{
+          changes: [{
+            field: 'messages',
+            value: {
+              messaging_product: 'whatsapp',
+              metadata: { display_phone_number: '1', phone_number_id: '2' },
+              contacts: [{ profile: { name: 'Test' }, wa_id: '123456' }],
+              messages: [
+                {
+                  from: '123456',
+                  id: 'wamid.inbox-failure',
+                  timestamp: '123',
+                  type: 'text',
+                  text: { body: 'hello' }
+                },
+                {
+                  from: '123456',
+                  id: 'wamid.inbox-failure-2',
+                  timestamp: '124',
+                  type: 'text',
+                  text: { body: 'hello again' }
+                }
+              ]
+            }
+          }]
+        }]
+      });
+
+      const response = await app.inject({
+        method: 'POST',
+        url: '/webhook/whatsapp',
+        headers: {
+          'content-type': 'application/json',
+          'x-hub-signature-256': signPayload(payloadString)
+        },
+        payload: payloadString
+      });
+      assert.strictEqual(response.statusCode, 503);
+      assert.strictEqual(await prisma.processedWhatsappMessage.count(), 0);
+      assert.strictEqual(await prisma.whatsappOutboundMessage.count(), 0);
+    });
+
+    test('durable processing failure remains pending and is recovered by retry', async () => {
       let attempts = 0;
       mock.restoreAll();
       mock.method(conversationService as any, 'handleMessageInTransaction', async () => {
@@ -324,17 +574,29 @@ describe('whatsappRoutes', () => {
       };
 
       assert.strictEqual((await app.inject(request)).statusCode, 200);
-      await new Promise(resolve => setTimeout(resolve, 50));
-      assert.strictEqual(await prisma.processedWhatsappMessage.count({
+      await waitForWebhookProcessing();
+      let inbound = await prisma.processedWhatsappMessage.findUniqueOrThrow({
         where: { messageId: 'wamid.retry1' }
-      }), 0);
+      });
+      assert.strictEqual(inbound.status, 'PENDING');
+      assert.strictEqual(inbound.attempts, 1);
+      assert.strictEqual(await prisma.whatsappOutboundMessage.count(), 0);
 
-      assert.strictEqual((await app.inject(request)).statusCode, 200);
-      await new Promise(resolve => setTimeout(resolve, 50));
-      assert.strictEqual(attempts, 2);
-      assert.strictEqual(await prisma.processedWhatsappMessage.count({
+      await prisma.processedWhatsappMessage.update({
+        where: { messageId: 'wamid.retry1' },
+        data: { nextAttemptAt: new Date(0) }
+      });
+      await whatsappInboundProcessingService.wake();
+
+      inbound = await prisma.processedWhatsappMessage.findUniqueOrThrow({
         where: { messageId: 'wamid.retry1' }
-      }), 1);
+      });
+      assert.strictEqual(inbound.status, 'COMPLETED');
+      assert.strictEqual(inbound.attempts, 2);
+      assert.strictEqual(attempts, 2);
+      assert.strictEqual((await prisma.whatsappOutboundMessage.findUniqueOrThrow({
+        where: { inboundMessageId: 'wamid.retry1' }
+      })).status, 'sent');
     });
 
     test('should return 200 and process unsupported media by sending default reply', async () => {
@@ -427,8 +689,7 @@ describe('whatsappRoutes', () => {
       assert.strictEqual(handleMessageCalls.length, 0);
     });
 
-    test('should return 200 and silently log empty/ignored events (e.g. manual test payload missing contacts)', async () => {
-      // Simulate a handcrafted payload that misses the contacts array, forcing payloadParser to return 'ignored'
+    test('should reject an actionable message with missing contacts', async () => {
       const payload = {
         object: 'whatsapp_business_account',
         entry: [{
@@ -453,7 +714,7 @@ describe('whatsappRoutes', () => {
         payload: payloadString
       });
 
-      assert.strictEqual(response.statusCode, 200);
+      assert.strictEqual(response.statusCode, 400);
 
       await new Promise(resolve => setTimeout(resolve, 50));
 
@@ -467,7 +728,7 @@ describe('whatsappRoutes', () => {
 
     
     test('should not crash if conversationService throws after 200 response', async () => {
-      mock.method(conversationService, 'handleMessage', async () => {
+      mock.method(conversationService, 'handleMessageInTransaction', async () => {
         throw new Error('Processing error');
       });
       
@@ -499,10 +760,17 @@ describe('whatsappRoutes', () => {
       });
 
       assert.strictEqual(response.statusCode, 200);
+      await waitForWebhookProcessing();
 
-      await new Promise(resolve => setTimeout(resolve, 50));
-      const errorCalls = (app.log.error as any).mock.calls;
-      assert.ok(errorCalls.length > 0);
+      const inbox = await prisma.processedWhatsappMessage.findUniqueOrThrow({
+        where: { messageId: 'wamid.test3' }
+      });
+      assert.strictEqual(inbox.status, 'PENDING');
+      assert.strictEqual(inbox.attempts, 1);
+      assert.strictEqual(inbox.lastError, 'Error');
+      assert.strictEqual(await prisma.whatsappOutboundMessage.count({
+        where: { inboundMessageId: 'wamid.test3' }
+      }), 0);
     });
     
     test('should not log secrets', async () => {
