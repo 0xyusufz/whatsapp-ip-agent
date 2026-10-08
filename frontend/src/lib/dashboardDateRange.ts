@@ -116,6 +116,56 @@ export function getDashboardDateBounds(range: DashboardRange, now: Date): DateBo
   return { dateFrom: dateFrom.toISOString(), dateTo: now.toISOString() };
 }
 
+export function getBusinessDayBounds(now: Date): DateBounds {
+  const parts = new Intl.DateTimeFormat('en', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: 'numeric',
+    day: 'numeric'
+  }).formatToParts(now);
+  const year = Number(parts.find(part => part.type === 'year')?.value);
+  const month = Number(parts.find(part => part.type === 'month')?.value);
+  const day = Number(parts.find(part => part.type === 'day')?.value);
+  const offset = 330 * 60 * 1000;
+  return {
+    dateFrom: new Date(Date.UTC(year, month - 1, day) - offset).toISOString(),
+    dateTo: new Date(Date.UTC(year, month - 1, day + 1) - offset).toISOString()
+  };
+}
+
+export function getBusinessDateKey(date: Date | string): string {
+  const parts = new Intl.DateTimeFormat('en', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit'
+  }).formatToParts(typeof date === 'string' ? new Date(date) : date);
+  return ['year', 'month', 'day']
+    .map(type => parts.find(part => part.type === type)?.value ?? '')
+    .join('-');
+}
+
+export function isSameBusinessDay(first: Date | string, second: Date | string): boolean {
+  return getBusinessDateKey(first) === getBusinessDateKey(second);
+}
+
+export function formatBusinessDateTime(date: Date | string, now: Date): string {
+  const value = typeof date === 'string' ? new Date(date) : date;
+  const time = new Intl.DateTimeFormat('en', {
+    timeZone: 'Asia/Kolkata',
+    hour: 'numeric',
+    minute: '2-digit'
+  }).format(value);
+  if (isSameBusinessDay(value, now)) return `Today · ${time}`;
+  return new Intl.DateTimeFormat('en', {
+    timeZone: 'Asia/Kolkata',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit'
+  }).format(value);
+}
+
 function parseBound(value: string | null): string | undefined | null {
   if (value === null) return undefined;
   if (!value.trim()) return null;

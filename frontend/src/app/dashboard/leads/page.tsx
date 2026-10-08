@@ -2,6 +2,7 @@
 
 import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import { fetchApi } from '@/lib/api';
 import { Lead, LeadsResponse, LeadStatus } from '@/types';
 import { formatPhoneDisplay } from '@/lib/formatters';
@@ -18,10 +19,11 @@ function formatDate(value: string) {
 
 function LeadsPageContent() {
   const { bounds, inputs, hasOverride, setDate, clearOverride, navigationHref } = useDashboardDateFilter();
+  const searchParams = useSearchParams();
   const [data, setData] = useState<LeadsResponse | null>(null);
   const [search, setSearch] = useState('');
-  const [flowType, setFlowType] = useState('');
-  const [status, setStatus] = useState('');
+  const [flowType, setFlowType] = useState(() => searchParams.get('flowType') ?? '');
+  const [status, setStatus] = useState(() => searchParams.get('status') ?? '');
   const [city, setCity] = useState('');
   const [source, setSource] = useState('');
   const [page, setPage] = useState(1);

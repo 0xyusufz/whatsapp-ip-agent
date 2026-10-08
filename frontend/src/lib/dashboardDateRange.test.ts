@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  dashboardRangeHref,
   dashboardNavigationHref,
+  formatBusinessDateTime,
+  getBusinessDayBounds,
   getDashboardDateBounds,
+  isSameBusinessDay,
   parseDashboardRange,
   resolveDateBounds
 } from './dashboardDateRange';
@@ -32,6 +36,24 @@ test('rolling ranges use the supplied instant and all time has no bounds', () =>
     dateTo: '2026-10-08T05:00:00.000Z'
   });
   assert.deepStrictEqual(getDashboardDateBounds('all_time', now), {});
+});
+
+test('business day boundaries follow Asia/Kolkata midnight', () => {
+  assert.deepStrictEqual(getBusinessDayBounds(new Date('2026-10-08T11:37:00.000Z')), {
+    dateFrom: '2026-10-07T18:30:00.000Z',
+    dateTo: '2026-10-08T18:30:00.000Z'
+  });
+});
+
+test('follow-up day grouping and labels use the Asia/Kolkata calendar date', () => {
+  const now = new Date('2026-10-07T18:31:00.000Z');
+  const justBeforeKolkataMidnight = '2026-10-07T18:29:00.000Z';
+  const justAfterKolkataMidnight = '2026-10-07T18:32:00.000Z';
+
+  assert.strictEqual(isSameBusinessDay(justBeforeKolkataMidnight, now), false);
+  assert.strictEqual(isSameBusinessDay(justAfterKolkataMidnight, now), true);
+  assert.strictEqual(formatBusinessDateTime(justBeforeKolkataMidnight, now), 'Oct 7, 11:59 PM');
+  assert.strictEqual(formatBusinessDateTime(justAfterKolkataMidnight, now), 'Today · 12:02 AM');
 });
 
 test('explicit page bounds override the dashboard range and clearing them restores its default', () => {
@@ -173,4 +195,26 @@ test('follow-up override remains page-scoped when navigating to another CRM page
   assert.strictEqual(leadsParams.get('dateFrom'), null);
   assert.strictEqual(leadsParams.get('dateTo'), null);
   assert.strictEqual(leadsParams.get('followUpsDateFrom'), '2026-09-01');
+});
+
+test('dashboard KPI, service, and status links are fresh and carry only intended filters', () => {
+  for (const range of ['current_month', 'last_30_days', 'last_7_days', 'all_time'] as const) {
+    const totalLeads = new URL(dashboardRangeHref('/dashboard/leads', range), 'https://example.test');
+    assert.deepStrictEqual([...totalLeads.searchParams], [['range', range]]);
+
+    const incomplete = new URL(dashboardRangeHref('/dashboard/conversations', range), 'https://example.test');
+    assert.deepStrictEqual([...incomplete.searchParams], [['range', range]]);
+
+    const today = new URL(dashboardRangeHref('/dashboard/follow-ups', range, { filter: 'today' }), 'https://example.test');
+    assert.deepStrictEqual([...today.searchParams], [['range', range], ['filter', 'today']]);
+
+    const due = new URL(dashboardRangeHref('/dashboard/follow-ups', range, { filter: 'overdue' }), 'https://example.test');
+    assert.deepStrictEqual([...due.searchParams], [['range', range], ['filter', 'overdue']]);
+
+    const service = new URL(dashboardRangeHref('/dashboard/leads', range, { flowType: 'trademark' }), 'https://example.test');
+    assert.deepStrictEqual([...service.searchParams], [['range', range], ['flowType', 'trademark']]);
+
+    const status = new URL(dashboardRangeHref('/dashboard/leads', range, { status: 'QUALIFIED' }), 'https://example.test');
+    assert.deepStrictEqual([...status.searchParams], [['range', range], ['status', 'QUALIFIED']]);
+  }
 });

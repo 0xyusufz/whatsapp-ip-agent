@@ -2,12 +2,14 @@
 
 import { FormEvent, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import { fetchApi, getApiErrorMessage } from '@/lib/api';
 import { FollowUp, Lead, LeadsResponse } from '@/types';
 import DateTimePicker from '@/components/DateTimePicker';
 import CustomSelect from '@/components/CustomSelect';
 import DatePicker from '@/components/DatePicker';
 import { useDashboardDateFilter } from '@/hooks/useDashboardDateFilter';
+import { formatBusinessDateTime, getBusinessDayBounds, isSameBusinessDay } from '@/lib/dashboardDateRange';
 
 function getInitials(name: string) {
   const clean = name.replace(/^(Dr\.|Mr\.|Ms\.|Mrs\.|Prof\.)\s*/i, '').trim();
@@ -18,29 +20,15 @@ function getInitials(name: string) {
 }
 
 function formatFollowUpDate(dateStr: string) {
-  const date = new Date(dateStr);
-  const now = new Date();
-  const isToday = date.toDateString() === now.toDateString();
-  const timeStr = new Intl.DateTimeFormat('en', { hour: 'numeric', minute: '2-digit' }).format(date);
-
-  if (isToday) {
-    return `Today · ${timeStr}`;
-  }
-  return new Intl.DateTimeFormat('en', {
-    month: 'short',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit'
-  }).format(date);
+  return formatBusinessDateTime(dateStr, new Date());
 }
 
 function getDateTone(scheduledAt: string, isPending: boolean) {
   if (!isPending) return 'neutral';
   const time = new Date(scheduledAt).getTime();
-  const now = Date.now();
-  if (time < now) return 'overdue';
-  const isToday = new Date(scheduledAt).toDateString() === new Date().toDateString();
-  if (isToday) return 'today';
+  const now = new Date();
+  if (time < now.getTime()) return 'overdue';
+  if (isSameBusinessDay(scheduledAt, now)) return 'today';
   return 'upcoming';
 }
 
@@ -238,6 +226,9 @@ function FollowUpCard({
 
 function FollowUpsPageContent() {
   const { bounds, inputs, hasOverride, setDate, clearOverride, navigationHref } = useDashboardDateFilter();
+  const searchParams = useSearchParams();
+  const pageFilter = searchParams.get('filter');
+  const followUpFilter = pageFilter === 'today' ? 'today' : pageFilter === 'overdue' ? 'overdue' : undefined;
   const [followUps, setFollowUps] = useState<FollowUp[]>([]);
   const [leads, setLeads] = useState<Lead[]>([]);
   const [loading, setLoading] = useState(true);
@@ -253,8 +244,16 @@ function FollowUpsPageContent() {
     setError('');
     try {
       const params = new URLSearchParams();
-      if (bounds.dateFrom) params.set('dateFrom', bounds.dateFrom);
-      if (bounds.dateTo) params.set('dateTo', bounds.dateTo);
+      if (followUpFilter === 'today') {
+        const todayBounds = getBusinessDayBounds(new Date());
+        params.set('filter', 'upcoming');
+        if (todayBounds.dateFrom) params.set('dateFrom', todayBounds.dateFrom);
+        if (todayBounds.dateTo) params.set('dateTo', todayBounds.dateTo);
+      } else {
+        if (followUpFilter === 'overdue') params.set('filter', 'overdue');
+        if (bounds.dateFrom) params.set('dateFrom', bounds.dateFrom);
+        if (bounds.dateTo) params.set('dateTo', bounds.dateTo);
+      }
       const query = params.toString();
       const data = await fetchApi(`/admin/follow-ups${query ? `?${query}` : ''}`);
       setFollowUps(data.followUps || []);
@@ -263,7 +262,7 @@ function FollowUpsPageContent() {
     } finally {
       setLoading(false);
     }
-  }, [bounds.dateFrom, bounds.dateTo]);
+  }, [bounds.dateFrom, bounds.dateTo, followUpFilter]);
 
   useEffect(() => {
     void load();
@@ -285,11 +284,12 @@ function FollowUpsPageContent() {
   }, []);
 
   const groups = useMemo(() => {
-    const now = Date.now();
+    const now = new Date();
+    const nowTime = now.getTime();
     return {
-      today: followUps.filter(item => item.status === 'PENDING' && new Date(item.scheduledAt).toDateString() === new Date().toDateString() && new Date(item.scheduledAt).getTime() >= now),
-      upcoming: followUps.filter(item => item.status === 'PENDING' && new Date(item.scheduledAt).getTime() >= now && new Date(item.scheduledAt).toDateString() !== new Date().toDateString()),
-      overdue: followUps.filter(item => item.status === 'PENDING' && new Date(item.scheduledAt).getTime() < now),
+      today: followUps.filter(item => item.status === 'PENDING' && isSameBusinessDay(item.scheduledAt, now) && new Date(item.scheduledAt).getTime() >= nowTime),
+      upcoming: followUps.filter(item => item.status === 'PENDING' && new Date(item.scheduledAt).getTime() >= nowTime && !isSameBusinessDay(item.scheduledAt, now)),
+      overdue: followUps.filter(item => item.status === 'PENDING' && new Date(item.scheduledAt).getTime() < nowTime),
       completed: followUps.filter(item => item.status === 'COMPLETED' || item.status === 'CANCELLED')
     };
   }, [followUps]);
@@ -422,19 +422,26 @@ function FollowUpsPageContent() {
         <span className="record-count">{followUps.length} records</span>
       </header>
 
-      <section className="leads-filter-card panel">
-        <div className="leads-filter-grid">
-          <div className="leads-filter-col">
-            <label className="leads-filter-label">From</label>
-            <DatePicker value={inputs.dateFrom} onChange={value => setDate('dateFrom', value)} placeholder="From date" />
-          </div>
-          <div className="leads-filter-col">
-            <label className="leads-filter-label">To</label>
-            <DatePicker value={inputs.dateTo} onChange={value => setDate('dateTo', value)} placeholder="To date" align="right" />
-          </div>
+      {followUpFilter === 'today' ? (
+        <div className="leads-filter-card panel">
+          <p className="page-subtitle">Today filter active · Showing follow-ups for the Asia/Kolkata calendar day, independent of the selected date range.</p>
           {hasOverride && <button type="button" className="leads-reset-btn" onClick={clearOverride}>Use Dashboard date range</button>}
         </div>
-      </section>
+      ) : (
+        <section className="leads-filter-card panel">
+          <div className="leads-filter-grid">
+            <div className="leads-filter-col">
+              <label className="leads-filter-label">From</label>
+              <DatePicker value={inputs.dateFrom} onChange={value => setDate('dateFrom', value)} placeholder="From date" />
+            </div>
+            <div className="leads-filter-col">
+              <label className="leads-filter-label">To</label>
+              <DatePicker value={inputs.dateTo} onChange={value => setDate('dateTo', value)} placeholder="To date" align="right" />
+            </div>
+            {hasOverride && <button type="button" className="leads-reset-btn" onClick={clearOverride}>Use Dashboard date range</button>}
+          </div>
+        </section>
+      )}
 
       {/* Schedule a reminder panel */}
       <section className="schedule-box">

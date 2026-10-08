@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { fetchApi } from '@/lib/api';
 import { FollowUp, IncompleteConversation, Lead, LeadStats, LeadStatus } from '@/types';
 import { formatWhatsAppDisplayIdentity, formatStepDisplay } from '@/lib/formatters';
-import { DASHBOARD_RANGES, getDashboardDateBounds } from '@/lib/dashboardDateRange';
+import { DASHBOARD_RANGES, dashboardRangeHref, getBusinessDayBounds, getDashboardDateBounds } from '@/lib/dashboardDateRange';
 import { useDashboardDateFilter } from '@/hooks/useDashboardDateFilter';
 
 function formatDate(value: string) {
@@ -35,6 +35,7 @@ function DashboardContent() {
   const [leads, setLeads] = useState<Lead[]>([]);
   const [incomplete, setIncomplete] = useState<IncompleteConversation[]>([]);
   const [followUps, setFollowUps] = useState<FollowUp[]>([]);
+  const [todayFollowUps, setTodayFollowUps] = useState<FollowUp[]>([]);
   const [now, setNow] = useState(() => Date.now());
   const [loading, setLoading] = useState(true);
   const [loaded, setLoaded] = useState(false);
@@ -46,23 +47,29 @@ function DashboardContent() {
     try {
       const requestNow = new Date();
       const bounds = getDashboardDateBounds(timeRange, requestNow);
+      const businessDay = getBusinessDayBounds(requestNow);
       const dateQueryParams = new URLSearchParams();
       if (bounds.dateFrom) dateQueryParams.set('dateFrom', bounds.dateFrom);
       if (bounds.dateTo) dateQueryParams.set('dateTo', bounds.dateTo);
       const dateQuery = dateQueryParams.toString();
       const dateParams = dateQuery ? `?${dateQuery}` : '';
       const sharedDateQuery = dateQuery ? `&${dateQuery}` : '';
+      const todayParams = new URLSearchParams({ filter: 'upcoming' });
+      if (businessDay.dateFrom) todayParams.set('dateFrom', businessDay.dateFrom);
+      if (businessDay.dateTo) todayParams.set('dateTo', businessDay.dateTo);
       setNow(requestNow.getTime());
-      const [statsData, leadsData, conversationsData, followUpsData] = await Promise.all([
+      const [statsData, leadsData, conversationsData, followUpsData, todayFollowUpsData] = await Promise.all([
         fetchApi(`/admin/stats${dateParams}`),
         fetchApi(`/admin/leads?page=1&limit=5${sharedDateQuery}`),
         fetchApi(`/admin/conversations${dateParams}`),
-        fetchApi(`/admin/follow-ups${dateParams}`)
+        fetchApi(`/admin/follow-ups${dateParams}`),
+        fetchApi(`/admin/follow-ups?${todayParams.toString()}`)
       ]);
       setStats(statsData);
       setLeads(leadsData.leads || []);
       setIncomplete(conversationsData.conversations || []);
       setFollowUps(followUpsData.followUps || []);
+      setTodayFollowUps(todayFollowUpsData.followUps || []);
       setLoaded(true);
     } catch {
       setLoaded(false);
@@ -143,10 +150,11 @@ function DashboardContent() {
   
   const cards = [
     {
-      label: 'Total leads',
+      label: 'Total Leads',
       value: stats?.totalLeads ?? 0,
       note: 'All completed enquiries',
       tone: 'blue',
+      href: dashboardRangeHref('/dashboard/leads', timeRange),
       icon: (
         <svg viewBox="0 0 20 20" fill="currentColor">
           <path d="M9 6a3 3 0 11-6 0 3 3 0 016 0zM17 6a3 3 0 11-6 0 3 3 0 016 0zM12.93 17c.046-.327.07-.66.07-1a6.97 6.97 0 00-1.5-4.33A5 5 0 0119 16v1h-6.07zM6 11a5 5 0 015 5v1H1v-1a5 5 0 015-5z" />
@@ -158,6 +166,7 @@ function DashboardContent() {
       value: incomplete.length,
       note: 'Needing attention',
       tone: 'amber',
+      href: dashboardRangeHref('/dashboard/conversations', timeRange),
       icon: (
         <svg viewBox="0 0 20 20" fill="currentColor">
           <path fillRule="evenodd" d="M18 10c0 3.866-3.582 7-8 7a8.841 8.841 0 01-4.083-.98L2 17l1.338-3.123C2.493 12.767 2 11.434 2 10c0-3.866 3.582-7 8-7s8 3.134 8 7zM7 9H5v2h2V9zm8 0h-2v2h2V9zM9 9h2v2H9V9z" clipRule="evenodd" />
@@ -165,35 +174,26 @@ function DashboardContent() {
       )
     },
     {
-      label: 'Follow-ups due',
+      label: 'Follow-ups Today',
+      value: todayFollowUps.length,
+      note: 'Pending reminders scheduled today',
+      tone: 'indigo',
+      href: dashboardRangeHref('/dashboard/follow-ups', timeRange, { filter: 'today' }),
+      icon: (
+        <svg viewBox="0 0 20 20" fill="currentColor">
+          <path fillRule="evenodd" d="M6 2a1 1 0 00-1 1v1H4a2 2 0 00-2 2v10a2 2 0 002 2h12a2 2 0 002-2V6a2 2 0 00-2-2h-1V3a1 1 0 10-2 0v1H7V3a1 1 0 00-1-1zm0 5a1 1 0 000 2h8a1 1 0 100-2H6z" clipRule="evenodd" />
+        </svg>
+      )
+    },
+    {
+      label: 'Follow-ups Due',
       value: overdueFollowUps.length,
       note: 'Overdue reminders',
       tone: 'rose',
+      href: dashboardRangeHref('/dashboard/follow-ups', timeRange, { filter: 'overdue' }),
       icon: (
         <svg viewBox="0 0 20 20" fill="currentColor">
           <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm1-12a1 1 0 10-2 0v4a1 1 0 00.293.707l2.828 2.829a1 1 0 101.415-1.415L11 9.586V6z" clipRule="evenodd" />
-        </svg>
-      )
-    },
-    {
-      label: 'Patent enquiries',
-      value: stats?.byFlowType?.patent ?? 0,
-      note: 'Inventions & specs',
-      tone: 'indigo',
-      icon: (
-        <svg viewBox="0 0 20 20" fill="currentColor">
-          <path d="M11 3a1 1 0 10-2 0v1a1 1 0 102 0V3zM15.657 5.757a1 1 0 00-1.414-1.414l-.707.707a1 1 0 001.414 1.414l.707-.707zM18 10a1 1 0 01-1 1h-1a1 1 0 110-2h1a1 1 0 011 1zM5.05 6.464A1 1 0 106.464 5.05l-.707-.707a1 1 0 00-1.414 1.414l.707.707zM5 10a1 1 0 01-1 1H3a1 1 0 110-2h1a1 1 0 011 1zM8 16v-1h4v1a2 2 0 11-4 0zM12 14H8a4 4 0 01-.82-7.915A4.002 4.002 0 0112 6c1.933 0 3.535 1.368 3.918 3.208A4.003 4.003 0 0112 14z" />
-        </svg>
-      )
-    },
-    {
-      label: 'Trademark enquiries',
-      value: stats?.byFlowType?.trademark ?? 0,
-      note: 'Brand & marks',
-      tone: 'emerald',
-      icon: (
-        <svg viewBox="0 0 20 20" fill="currentColor">
-          <path fillRule="evenodd" d="M6.267 3.455a3.066 3.066 0 001.745-.723 3.066 3.066 0 013.976 0 3.066 3.066 0 001.745.723 3.066 3.066 0 012.812 2.812c.051.643.304 1.254.723 1.745a3.066 3.066 0 010 3.976 3.066 3.066 0 00-.723 1.745 3.066 3.066 0 01-2.812 2.812 3.066 3.066 0 00-1.745.723 3.066 3.066 0 01-3.976 0 3.066 3.066 0 00-1.745-.723 3.066 3.066 0 01-2.812-2.812 3.066 3.066 0 00-.723-1.745 3.066 3.066 0 010-3.976 3.066 3.066 0 00.723-1.745 3.066 3.066 0 012.812-2.812zm7.44 5.252a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
         </svg>
       )
     },
@@ -235,21 +235,53 @@ function DashboardContent() {
 
       {error && <div className="alert error-panel" role="alert"><span>{error}</span><button onClick={load} className="button subtle">Retry</button></div>}
       {loading ? (
-        <div className="skeleton-grid">
-          {[1, 2, 3, 4, 5].map(item => <div className="skeleton stat-skeleton" key={item} />)}
+        <div className="stats-grid">
+          {[1, 2, 3, 4].map(item => <div className="skeleton stat-skeleton" key={item} />)}
         </div>
       ) : loaded ? (
         <section className="stats-grid" aria-label="Lead summary">
           {cards.map(card => (
-            <div className={`stat-card tone-${card.tone}`} key={card.label}>
+            <Link href={card.href} className={`stat-card tone-${card.tone}`} key={card.label}>
               <div className="stat-card-header">
                 <span className="stat-label">{card.label}</span>
                 <span className="stat-icon-wrapper">{card.icon}</span>
               </div>
               <strong className="stat-value">{card.value}</strong>
               <div className="stat-note">{card.note}</div>
-            </div>
+            </Link>
           ))}
+        </section>
+      ) : null}
+
+      {loading ? (
+        <div className="skeleton status-summary-skeleton" />
+      ) : loaded ? (
+        <section className="panel services-panel" aria-label="Services">
+          <div className="section-heading">
+            <div>
+              <p className="eyebrow">Enquiry types</p>
+              <h2>Services</h2>
+            </div>
+          </div>
+          <div className="services-grid">
+            {[
+              { flowType: 'patent', label: 'Patent' },
+              { flowType: 'trademark', label: 'Trademark' },
+              { flowType: 'design', label: 'Design Registration' },
+              { flowType: 'copyright', label: 'Copyright' },
+              { flowType: 'notsure', label: 'Not Sure' }
+            ].map(service => (
+              <Link
+                href={dashboardRangeHref('/dashboard/leads', timeRange, { flowType: service.flowType })}
+                className="service-card"
+                key={service.flowType}
+              >
+                <span>{service.label}</span>
+                <strong>{stats?.byFlowType?.[service.flowType] ?? 0}</strong>
+                <span className="service-card-arrow" aria-hidden="true">→</span>
+              </Link>
+            ))}
+          </div>
         </section>
       ) : null}
 
@@ -279,7 +311,7 @@ function DashboardContent() {
               return (
                 <Link
                   key={status}
-                  href={navigationHref('/dashboard/leads', { status })}
+                  href={dashboardRangeHref('/dashboard/leads', timeRange, { status })}
                   className={`status-summary-card tone-${status.toLowerCase()}`}
                   title={`View ${statusLabels[status]} leads`}
                 >

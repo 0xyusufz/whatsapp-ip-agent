@@ -46,13 +46,16 @@ export function useDashboardDateFilter() {
     const bound = dateInputBounds(value, key === 'dateTo');
     if (bound) next.set(key, bound);
     else next.delete(key);
+    if (pathname === '/dashboard/follow-ups' && next.get('filter') === 'today') {
+      next.delete('filter');
+    }
     if (!hasOverride) {
       const otherKey = key === 'dateFrom' ? 'dateTo' : 'dateFrom';
       const otherBound = otherKey === 'dateFrom' ? bounds.dateFrom : bounds.dateTo;
       if (otherBound) next.set(otherKey, otherBound);
     }
     updateQuery(next);
-  }, [bounds.dateFrom, bounds.dateTo, hasOverride, query, updateQuery]);
+  }, [bounds.dateFrom, bounds.dateTo, hasOverride, pathname, query, updateQuery]);
 
   const clearOverride = useCallback(() => {
     const next = new URLSearchParams(query);
@@ -64,6 +67,11 @@ export function useDashboardDateFilter() {
       next.delete(`${prefix}DateFrom`);
       next.delete(`${prefix}DateTo`);
       next.delete(`${prefix}DateOverride`);
+      if (page === 'leads') {
+        for (const key of ['status', 'flowType', 'search', 'city', 'source', 'page', 'limit']) {
+          next.delete(key);
+        }
+      }
     }
     updateQuery(next);
   }, [pathname, query, updateQuery]);
