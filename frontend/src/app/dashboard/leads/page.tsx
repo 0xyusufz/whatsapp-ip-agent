@@ -1,12 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { fetchApi } from '@/lib/api';
 import { Lead, LeadsResponse, LeadStatus } from '@/types';
 import { formatPhoneDisplay } from '@/lib/formatters';
 import CustomSelect from '@/components/CustomSelect';
 import DatePicker from '@/components/DatePicker';
+import { useDashboardDateFilter } from '@/hooks/useDashboardDateFilter';
 
 const flowLabels: Record<string, string> = { patent: 'Patent', trademark: 'Trademark', design: 'Design', copyright: 'Copyright', notsure: 'Not sure' };
 const statusLabels: Record<LeadStatus, string> = { NEW: 'New', CONTACTED: 'Contacted', QUALIFIED: 'Qualified', IN_PROGRESS: 'In Progress', ON_HOLD: 'On Hold', CONVERTED: 'Converted', NOT_INTERESTED: 'Not Interested', CLOSED: 'Closed' };
@@ -15,15 +16,14 @@ function formatDate(value: string) {
   return new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', year: 'numeric' }).format(new Date(value));
 }
 
-export default function LeadsPage() {
+function LeadsPageContent() {
+  const { bounds, inputs, hasOverride, setDate, clearOverride, navigationHref } = useDashboardDateFilter();
   const [data, setData] = useState<LeadsResponse | null>(null);
   const [search, setSearch] = useState('');
   const [flowType, setFlowType] = useState('');
   const [status, setStatus] = useState('');
   const [city, setCity] = useState('');
   const [source, setSource] = useState('');
-  const [dateFrom, setDateFrom] = useState('');
-  const [dateTo, setDateTo] = useState('');
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -44,7 +44,7 @@ export default function LeadsPage() {
     { value: 'simulator', label: 'Simulator' }
   ], []);
 
-  const hasActiveFilters = Boolean(search || flowType || status || city || source || dateFrom || dateTo);
+  const hasActiveFilters = Boolean(search || flowType || status || city || source || hasOverride);
 
   const resetFilters = () => {
     setSearch('');
@@ -52,8 +52,7 @@ export default function LeadsPage() {
     setStatus('');
     setCity('');
     setSource('');
-    setDateFrom('');
-    setDateTo('');
+    clearOverride();
     setPage(1);
   };
 
@@ -68,18 +67,16 @@ export default function LeadsPage() {
         flowType,
         status,
         city,
-        source,
-        dateFrom: dateFrom ? new Date(`${dateFrom}T00:00:00`).toISOString() : '',
-        dateTo: dateTo
-          ? new Date(new Date(`${dateTo}T00:00:00`).getTime() + 24 * 60 * 60 * 1000).toISOString()
-          : ''
+        source
       });
+      if (bounds.dateFrom) params.set('dateFrom', bounds.dateFrom);
+      if (bounds.dateTo) params.set('dateTo', bounds.dateTo);
       const result = await fetchApi(`/admin/leads?${params.toString()}`);
       setData(result);
     } catch {
       setError('We could not load leads. Please try again.');
     } finally { setLoading(false); }
-  }, [page, search, flowType, status, city, source, dateFrom, dateTo]);
+  }, [page, search, flowType, status, city, source, bounds.dateFrom, bounds.dateTo]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => { void load(); }, 0);
@@ -188,8 +185,8 @@ export default function LeadsPage() {
           <div className="leads-filter-col">
             <label className="leads-filter-label">From</label>
             <DatePicker
-              value={dateFrom}
-              onChange={val => { setDateFrom(val); setPage(1); }}
+              value={inputs.dateFrom}
+              onChange={val => { setDate('dateFrom', val); setPage(1); }}
               placeholder="From date"
             />
           </div>
@@ -197,8 +194,8 @@ export default function LeadsPage() {
           <div className="leads-filter-col">
             <label className="leads-filter-label">To</label>
             <DatePicker
-              value={dateTo}
-              onChange={val => { setDateTo(val); setPage(1); }}
+              value={inputs.dateTo}
+              onChange={val => { setDate('dateTo', val); setPage(1); }}
               placeholder="To date"
               align="right"
             />
@@ -239,7 +236,7 @@ export default function LeadsPage() {
                 {data?.leads.map((lead: Lead) => (
                   <tr key={lead.id}>
                     <td>
-                      <Link href={`/dashboard/leads/${lead.id}`} className="lead-cell">
+                      <Link href={navigationHref(`/dashboard/leads/${lead.id}`)} className="lead-cell">
                         <span className={`avatar flow-${lead.flowType}`}>
                           {(lead.name || '?').slice(0, 1).toUpperCase()}
                         </span>
@@ -265,7 +262,7 @@ export default function LeadsPage() {
                     <td>{lead.city || '—'}</td>
                     <td>{formatDate(lead.createdAt)}</td>
                     <td>
-                      <Link href={`/dashboard/leads/${lead.id}`} className="row-action">
+                      <Link href={navigationHref(`/dashboard/leads/${lead.id}`)} className="row-action">
                         View <span>→</span>
                       </Link>
                     </td>
@@ -290,5 +287,13 @@ export default function LeadsPage() {
         )}
       </section>
     </div>
+  );
+}
+
+export default function LeadsPage() {
+  return (
+    <Suspense fallback={<div className="page-container"><div className="skeleton-grid" /></div>}>
+      <LeadsPageContent />
+    </Suspense>
   );
 }

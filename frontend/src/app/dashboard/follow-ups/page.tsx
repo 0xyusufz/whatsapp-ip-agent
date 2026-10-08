@@ -1,11 +1,13 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import { FormEvent, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { fetchApi, getApiErrorMessage } from '@/lib/api';
 import { FollowUp, Lead, LeadsResponse } from '@/types';
 import DateTimePicker from '@/components/DateTimePicker';
 import CustomSelect from '@/components/CustomSelect';
+import DatePicker from '@/components/DatePicker';
+import { useDashboardDateFilter } from '@/hooks/useDashboardDateFilter';
 
 function getInitials(name: string) {
   const clean = name.replace(/^(Dr\.|Mr\.|Ms\.|Mrs\.|Prof\.)\s*/i, '').trim();
@@ -44,10 +46,12 @@ function getDateTone(scheduledAt: string, isPending: boolean) {
 
 function FollowUpCard({
   followUp,
+  navigationHref,
   onAction,
   onReschedule
 }: {
   followUp: FollowUp;
+  navigationHref: (path: string) => string;
   onAction: (id: string, action: 'complete' | 'cancel') => void;
   onReschedule: (id: string, scheduledAt: string, note: string) => void;
 }) {
@@ -113,7 +117,7 @@ function FollowUpCard({
         </div>
         <div className="client-info">
           <Link
-            href={`/dashboard/leads/${followUp.lead?.id || followUp.leadId}`}
+            href={navigationHref(`/dashboard/leads/${followUp.lead?.id || followUp.leadId}`)}
             className="client-name"
             title={`View profile for ${leadName}`}
           >
@@ -232,7 +236,8 @@ function FollowUpCard({
   );
 }
 
-export default function FollowUpsPage() {
+function FollowUpsPageContent() {
+  const { bounds, inputs, hasOverride, setDate, clearOverride, navigationHref } = useDashboardDateFilter();
   const [followUps, setFollowUps] = useState<FollowUp[]>([]);
   const [leads, setLeads] = useState<Lead[]>([]);
   const [loading, setLoading] = useState(true);
@@ -247,17 +252,24 @@ export default function FollowUpsPage() {
     setLoading(true);
     setError('');
     try {
-      const data = await fetchApi('/admin/follow-ups');
+      const params = new URLSearchParams();
+      if (bounds.dateFrom) params.set('dateFrom', bounds.dateFrom);
+      if (bounds.dateTo) params.set('dateTo', bounds.dateTo);
+      const query = params.toString();
+      const data = await fetchApi(`/admin/follow-ups${query ? `?${query}` : ''}`);
       setFollowUps(data.followUps || []);
     } catch (error) {
       setError(getApiErrorMessage(error, 'We could not load follow-ups. Please try again.'));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [bounds.dateFrom, bounds.dateTo]);
 
   useEffect(() => {
     void load();
+  }, [load]);
+
+  useEffect(() => {
     const loadLeads = async () => {
       try {
         const data: LeadsResponse = await fetchApi('/admin/leads?page=1&limit=100');
@@ -270,7 +282,7 @@ export default function FollowUpsPage() {
       }
     };
     void loadLeads();
-  }, [load]);
+  }, []);
 
   const groups = useMemo(() => {
     const now = Date.now();
@@ -378,6 +390,7 @@ export default function FollowUpsPage() {
               <FollowUpCard
                 key={item.id}
                 followUp={item}
+                navigationHref={navigationHref}
                 onAction={action}
                 onReschedule={reschedule}
               />
@@ -408,6 +421,20 @@ export default function FollowUpsPage() {
         </div>
         <span className="record-count">{followUps.length} records</span>
       </header>
+
+      <section className="leads-filter-card panel">
+        <div className="leads-filter-grid">
+          <div className="leads-filter-col">
+            <label className="leads-filter-label">From</label>
+            <DatePicker value={inputs.dateFrom} onChange={value => setDate('dateFrom', value)} placeholder="From date" />
+          </div>
+          <div className="leads-filter-col">
+            <label className="leads-filter-label">To</label>
+            <DatePicker value={inputs.dateTo} onChange={value => setDate('dateTo', value)} placeholder="To date" align="right" />
+          </div>
+          {hasOverride && <button type="button" className="leads-reset-btn" onClick={clearOverride}>Use Dashboard date range</button>}
+        </div>
+      </section>
 
       {/* Schedule a reminder panel */}
       <section className="schedule-box">
@@ -478,5 +505,13 @@ export default function FollowUpsPage() {
         </div>
       )}
     </div>
+  );
+}
+
+export default function FollowUpsPage() {
+  return (
+    <Suspense fallback={<div className="page-container"><div className="skeleton-grid" /></div>}>
+      <FollowUpsPageContent />
+    </Suspense>
   );
 }

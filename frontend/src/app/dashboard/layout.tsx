@@ -1,12 +1,15 @@
 "use client";
 
+import { Suspense } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { fetchApi } from '@/lib/api';
 import Link from 'next/link';
+import { useDashboardDateFilter } from '@/hooks/useDashboardDateFilter';
 
-export default function DashboardLayout({ children }: { children: React.ReactNode }) {
+function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
+  const { navigationHref } = useDashboardDateFilter();
 
   const handleLogout = async () => {
     try {
@@ -21,7 +24,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   return (
     <div className="dashboard-layout">
       <aside className="sidebar">
-        <Link href="/dashboard" className="sidebar-brand">
+        <Link href={navigationHref('/dashboard')} className="sidebar-brand">
           <div className="brand-logo">
             <span className="brand-letter">G</span>
           </div>
@@ -34,7 +37,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         <nav className="sidebar-nav">
           <Link
             className={pathname === '/dashboard' ? 'nav-link active' : 'nav-link'}
-            href="/dashboard"
+            href={navigationHref('/dashboard')}
           >
             <svg className="nav-icon" viewBox="0 0 20 20" fill="currentColor">
               <path d="M3 4a1 1 0 011-1h4a1 1 0 011 1v4a1 1 0 01-1 1H4a1 1 0 01-1-1V4zm8 0a1 1 0 011-1h4a1 1 0 011 1v2a1 1 0 01-1 1h-4a1 1 0 01-1-1V4zm0 6a1 1 0 011-1h4a1 1 0 011 1v6a1 1 0 01-1 1h-4a1 1 0 01-1-1v-6zM3 12a1 1 0 011-1h4a1 1 0 011 1v4a1 1 0 01-1 1H4a1 1 0 01-1-1v-4z" />
@@ -44,7 +47,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
           <Link
             className={pathname === '/dashboard/leads' || pathname.startsWith('/dashboard/leads/') ? 'nav-link active' : 'nav-link'}
-            href="/dashboard/leads"
+            href={navigationHref('/dashboard/leads')}
           >
             <svg className="nav-icon" viewBox="0 0 20 20" fill="currentColor">
               <path d="M9 6a3 3 0 11-6 0 3 3 0 016 0zM17 6a3 3 0 11-6 0 3 3 0 016 0zM12.93 17c.046-.327.07-.66.07-1a6.97 6.97 0 00-1.5-4.33A5 5 0 0119 16v1h-6.07zM6 11a5 5 0 015 5v1H1v-1a5 5 0 015-5z" />
@@ -54,7 +57,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
           <Link
             className={pathname.startsWith('/dashboard/conversations') ? 'nav-link active' : 'nav-link'}
-            href="/dashboard/conversations"
+            href={navigationHref('/dashboard/conversations')}
           >
             <svg className="nav-icon" viewBox="0 0 20 20" fill="currentColor">
               <path fillRule="evenodd" d="M18 10c0 3.866-3.582 7-8 7a8.841 8.841 0 01-4.083-.98L2 17l1.338-3.123C2.493 12.767 2 11.434 2 10c0-3.866 3.582-7 8-7s8 3.134 8 7zM7 9H5v2h2V9zm8 0h-2v2h2V9zM9 9h2v2H9V9z" clipRule="evenodd" />
@@ -64,7 +67,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
           <Link
             className={pathname.startsWith('/dashboard/follow-ups') ? 'nav-link active' : 'nav-link'}
-            href="/dashboard/follow-ups"
+            href={navigationHref('/dashboard/follow-ups')}
           >
             <svg className="nav-icon" viewBox="0 0 20 20" fill="currentColor">
               <path fillRule="evenodd" d="M6 2a1 1 0 00-1 1v1H4a2 2 0 00-2 2v10a2 2 0 002 2h12a2 2 0 002-2V6a2 2 0 00-2-2h-1V3a1 1 0 10-2 0v1H7V3a1 1 0 00-1-1zm0 5a1 1 0 000 2h8a1 1 0 100-2H6z" clipRule="evenodd" />
@@ -74,7 +77,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
           <Link
             className={pathname.startsWith('/dashboard/settings') ? 'nav-link active' : 'nav-link'}
-            href="/dashboard/settings"
+            href={navigationHref('/dashboard/settings')}
           >
             <svg className="nav-icon" viewBox="0 0 20 20" fill="currentColor">
               <path fillRule="evenodd" d="M11.49 3.17c-.38-1.56-2.6-1.56-2.98 0a1.532 1.532 0 01-2.286.948c-1.372-.836-2.942.734-2.106 2.106.54.886.061 2.042-.947 2.287-1.561.379-1.561 2.6 0 2.978a1.532 1.532 0 01.947 2.287c-.836 1.372.734 2.942 2.106 2.106a1.532 1.532 0 012.287.947c.379 1.561 2.6 1.561 2.978 0a1.533 1.533 0 012.287-.947c1.372.836 2.942-.734 2.106-2.106a1.533 1.533 0 01.947-2.287c1.561-.379 1.561-2.6 0-2.978a1.532 1.532 0 01-.947-2.287c.836-1.372-.734-2.942-2.106-2.106a1.532 1.532 0 01-2.287-.947zM10 13a3 3 0 100-6 3 3 0 000 6z" clipRule="evenodd" />
@@ -103,5 +106,13 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         {children}
       </main>
     </div>
+  );
+}
+
+export default function DashboardLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <Suspense fallback={<div className="dashboard-layout">{children}</div>}>
+      <DashboardLayoutContent>{children}</DashboardLayoutContent>
+    </Suspense>
   );
 }

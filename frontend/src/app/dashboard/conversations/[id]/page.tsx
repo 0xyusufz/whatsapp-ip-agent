@@ -1,17 +1,24 @@
 "use client";
 
-import { useEffect, useState, use } from 'react';
+import { Suspense, useEffect, useState, use } from 'react';
 import { IncompleteConversation } from '@/types';
 import { fetchApi } from '@/lib/api';
 import { formatWhatsAppDisplayIdentity } from '@/lib/formatters';
 import Link from 'next/link';
+import { usePathname, useSearchParams } from 'next/navigation';
+import { dashboardNavigationHref, parseDashboardRange } from '@/lib/dashboardDateRange';
 
 function labelFor(key: string) {
   return key.replace(/^shared_/, '').replace(/_/g, ' ').replace(/\b\w/g, character => character.toUpperCase());
 }
 
-export default function IncompleteConversationDetail({ params }: { params: Promise<{ id: string }> }) {
+function IncompleteConversationDetailContent({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const query = searchParams.toString();
+  const range = parseDashboardRange(searchParams.get('range'));
+  const backHref = dashboardNavigationHref('/dashboard/conversations', range, pathname, query);
   const [conversation, setConversation] = useState<IncompleteConversation | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -33,7 +40,7 @@ export default function IncompleteConversationDetail({ params }: { params: Promi
   if (!conversation) return <div className="page-container"><div className="panel empty-state"><strong>{error || 'Conversation not found'}</strong><p>It may have been completed or removed.</p></div></div>;
 
   return <div className="page-container">
-    <Link href="/dashboard/conversations" className="back-link">← Back to incomplete conversations</Link>
+    <Link href={backHref} className="back-link">← Back to incomplete conversations</Link>
     <div className="detail-card">
       <div className="detail-title-row"><div><p className="eyebrow">Incomplete conversation</p><h1>{formatWhatsAppDisplayIdentity(conversation.externalUserId)}</h1></div><span className="status-pill">Waiting for customer</span></div>
       <div className="meta-grid">
@@ -51,4 +58,12 @@ export default function IncompleteConversationDetail({ params }: { params: Promi
       </tbody></table>
     </div>
   </div>;
+}
+
+export default function IncompleteConversationDetail({ params }: { params: Promise<{ id: string }> }) {
+  return (
+    <Suspense fallback={<div className="page-container"><div className="panel empty-state">Loading conversation...</div></div>}>
+      <IncompleteConversationDetailContent params={params} />
+    </Suspense>
+  );
 }

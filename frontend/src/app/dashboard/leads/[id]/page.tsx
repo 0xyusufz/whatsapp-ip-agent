@@ -1,11 +1,13 @@
 "use client";
 
-import { FormEvent, useEffect, useState, use } from 'react';
+import { FormEvent, Suspense, useEffect, useState, use } from 'react';
 import { Activity, FollowUp, InternalNote, Lead, LeadStatus } from '@/types';
 import { fetchApi } from '@/lib/api';
 import Link from 'next/link';
 import { formatPhoneDisplay } from '@/lib/formatters';
 import CustomSelect, { SelectOption } from '@/components/CustomSelect';
+import { usePathname, useSearchParams } from 'next/navigation';
+import { dashboardNavigationHref, parseDashboardRange } from '@/lib/dashboardDateRange';
 
 const statusOptions: SelectOption[] = [
   { value: 'NEW', label: 'New Lead' },
@@ -44,8 +46,13 @@ function formatDate(iso?: string | null): string {
   }
 }
 
-export default function LeadDetail({ params }: { params: Promise<{ id: string }> }) {
+function LeadDetailContent({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const query = searchParams.toString();
+  const range = parseDashboardRange(searchParams.get('range'));
+  const navigationHref = (path: string) => dashboardNavigationHref(path, range, pathname, query);
   const [lead, setLead] = useState<Lead | null>(null);
   const [loading, setLoading] = useState(true);
   const [statusError, setStatusError] = useState('');
@@ -196,7 +203,7 @@ export default function LeadDetail({ params }: { params: Promise<{ id: string }>
           <div className="empty-icon">🔍</div>
           <strong>Lead record not found</strong>
           <p>This record may have been archived or removed from the workspace.</p>
-          <Link href="/dashboard/leads" className="button primary" style={{ marginTop: '14px' }}>
+          <Link href={navigationHref('/dashboard/leads')} className="button primary" style={{ marginTop: '14px' }}>
             Back to Leads
           </Link>
         </div>
@@ -213,7 +220,7 @@ export default function LeadDetail({ params }: { params: Promise<{ id: string }>
     <div className="page-container formal-lead-page">
       {/* 1. Formal Top Navigation Bar */}
       <div className="formal-breadcrumb-row">
-        <Link href="/dashboard/leads" className="formal-back-link">
+        <Link href={navigationHref('/dashboard/leads')} className="formal-back-link">
           <svg width="14" height="14" viewBox="0 0 20 20" fill="currentColor">
             <path
               fillRule="evenodd"
@@ -224,9 +231,9 @@ export default function LeadDetail({ params }: { params: Promise<{ id: string }>
           <span>Back to leads</span>
         </Link>
         <nav className="formal-breadcrumbs" aria-label="Breadcrumb">
-          <Link href="/dashboard">Dashboard</Link>
+          <Link href={navigationHref('/dashboard')}>Dashboard</Link>
           <span className="formal-sep">/</span>
-          <Link href="/dashboard/leads">Leads</Link>
+          <Link href={navigationHref('/dashboard/leads')}>Leads</Link>
           <span className="formal-sep">/</span>
           <span className="formal-current">{lead.name || 'Lead Record'}</span>
         </nav>
@@ -495,7 +502,7 @@ export default function LeadDetail({ params }: { params: Promise<{ id: string }>
               <div className="formal-linked-list">
                 {lead.otherEnquiries.map(other => (
                   <Link
-                    href={`/dashboard/leads/${other.id}`}
+                    href={navigationHref(`/dashboard/leads/${other.id}`)}
                     className="formal-linked-item"
                     key={other.id}
                   >
@@ -525,7 +532,7 @@ export default function LeadDetail({ params }: { params: Promise<{ id: string }>
                 <h2 className="formal-panel-title">Scheduled Follow-ups</h2>
                 <p className="formal-panel-desc">Upcoming tasks & reminders</p>
               </div>
-              <Link href="/dashboard/follow-ups" className="formal-panel-link">
+              <Link href={navigationHref('/dashboard/follow-ups')} className="formal-panel-link">
                 Calendar →
               </Link>
             </div>
@@ -539,7 +546,7 @@ export default function LeadDetail({ params }: { params: Promise<{ id: string }>
             ) : followUps.length === 0 ? (
               <div className="formal-empty-box">
                 <p>No follow-ups scheduled for this client.</p>
-                <Link href="/dashboard/follow-ups" className="button subtle" style={{ fontSize: '12px', marginTop: '8px' }}>
+                <Link href={navigationHref('/dashboard/follow-ups')} className="button subtle" style={{ fontSize: '12px', marginTop: '8px' }}>
                   + Add in Calendar
                 </Link>
               </div>
@@ -684,5 +691,13 @@ export default function LeadDetail({ params }: { params: Promise<{ id: string }>
         </div>
       </div>
     </div>
+  );
+}
+
+export default function LeadDetail({ params }: { params: Promise<{ id: string }> }) {
+  return (
+    <Suspense fallback={<div className="page-container"><div className="panel empty-state">Loading lead details...</div></div>}>
+      <LeadDetailContent params={params} />
+    </Suspense>
   );
 }

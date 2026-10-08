@@ -1,10 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useState } from 'react';
+import { Suspense, useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { fetchApi } from '@/lib/api';
 import { FollowUp, IncompleteConversation, Lead, LeadStats, LeadStatus } from '@/types';
 import { formatWhatsAppDisplayIdentity, formatStepDisplay } from '@/lib/formatters';
+import { DASHBOARD_RANGES, getDashboardDateBounds } from '@/lib/dashboardDateRange';
+import { useDashboardDateFilter } from '@/hooks/useDashboardDateFilter';
 
 function formatDate(value: string) {
   return new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', year: 'numeric' }).format(new Date(value));
@@ -27,33 +29,8 @@ function getLeadInitials(name?: string, org?: string): string {
   return 'IP';
 }
 
-function getStatsDateParams(range: string, now: Date): string {
-  if (range === 'all_time') return '';
-
-  let dateFrom: Date;
-  if (range === 'current_month') {
-    const parts = new Intl.DateTimeFormat('en', {
-      timeZone: 'Asia/Kolkata',
-      year: 'numeric',
-      month: 'numeric'
-    }).formatToParts(now);
-    const year = Number(parts.find(part => part.type === 'year')?.value);
-    const month = Number(parts.find(part => part.type === 'month')?.value);
-    dateFrom = new Date(Date.UTC(year, month - 1, 1) - 330 * 60 * 1000);
-  } else {
-    const days = range === 'last_30_days' ? 30 : 7;
-    dateFrom = new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
-  }
-
-  const query = new URLSearchParams({
-    dateFrom: dateFrom.toISOString(),
-    dateTo: now.toISOString()
-  });
-  return `?${query.toString()}`;
-}
-
-export default function Dashboard() {
-  const [timeRange, setTimeRange] = useState('current_month');
+function DashboardContent() {
+  const { range: timeRange, setRange, navigationHref } = useDashboardDateFilter();
   const [stats, setStats] = useState<LeadStats | null>(null);
   const [leads, setLeads] = useState<Lead[]>([]);
   const [incomplete, setIncomplete] = useState<IncompleteConversation[]>([]);
@@ -68,8 +45,13 @@ export default function Dashboard() {
     setError('');
     try {
       const requestNow = new Date();
-      const dateParams = getStatsDateParams(timeRange, requestNow);
-      const sharedDateQuery = dateParams ? `&${dateParams.slice(1)}` : '';
+      const bounds = getDashboardDateBounds(timeRange, requestNow);
+      const dateQueryParams = new URLSearchParams();
+      if (bounds.dateFrom) dateQueryParams.set('dateFrom', bounds.dateFrom);
+      if (bounds.dateTo) dateQueryParams.set('dateTo', bounds.dateTo);
+      const dateQuery = dateQueryParams.toString();
+      const dateParams = dateQuery ? `?${dateQuery}` : '';
+      const sharedDateQuery = dateQuery ? `&${dateQuery}` : '';
       setNow(requestNow.getTime());
       const [statsData, leadsData, conversationsData, followUpsData] = await Promise.all([
         fetchApi(`/admin/stats${dateParams}`),
@@ -96,10 +78,10 @@ export default function Dashboard() {
   }, [load]);
 
   const timeRanges = [
-    { id: 'current_month', label: 'This Month', shortLabel: 'Month' },
-    { id: 'last_30_days', label: 'Last 30 Days', shortLabel: '30D' },
-    { id: 'last_7_days', label: 'Last 7 Days', shortLabel: '7D' },
-    { id: 'all_time', label: 'All Time', shortLabel: 'All' }
+    { id: DASHBOARD_RANGES[0], label: 'This Month', shortLabel: 'Month' },
+    { id: DASHBOARD_RANGES[1], label: 'Last 30 Days', shortLabel: '30D' },
+    { id: DASHBOARD_RANGES[2], label: 'Last 7 Days', shortLabel: '7D' },
+    { id: DASHBOARD_RANGES[3], label: 'All Time', shortLabel: 'All' }
   ];
 
   const statusCounts = stats?.byStatus ?? {};
@@ -236,7 +218,7 @@ export default function Dashboard() {
                   role="tab"
                   aria-selected={isActive}
                   className={`time-toggle-btn ${isActive ? 'active' : ''}`}
-                  onClick={() => setTimeRange(range.id)}
+                  onClick={() => setRange(range.id)}
                 >
                   <span className="toggle-label-full">{range.label}</span>
                   <span className="toggle-label-short">{range.shortLabel}</span>
@@ -244,7 +226,7 @@ export default function Dashboard() {
               );
             })}
           </div>
-          <Link href="/dashboard/leads" className="button primary view-leads-btn">
+          <Link href={navigationHref('/dashboard/leads')} className="button primary view-leads-btn">
             <span>View all leads</span>
             <span className="btn-arrow">→</span>
           </Link>
@@ -297,7 +279,7 @@ export default function Dashboard() {
               return (
                 <Link
                   key={status}
-                  href={`/dashboard/leads?status=${status}`}
+                  href={navigationHref('/dashboard/leads', { status })}
                   className={`status-summary-card tone-${status.toLowerCase()}`}
                   title={`View ${statusLabels[status]} leads`}
                 >
@@ -330,7 +312,7 @@ export default function Dashboard() {
               <p className="eyebrow">Work queue</p>
               <h2>Needs attention</h2>
             </div>
-            <Link href="/dashboard/conversations" className="text-link">
+            <Link href={navigationHref('/dashboard/conversations')} className="text-link">
               View all →
             </Link>
           </div>
@@ -353,7 +335,7 @@ export default function Dashboard() {
                 const stepInfo = formatStepDisplay(item.currentQuestionId);
                 return (
                   <Link
-                    href={`/dashboard/conversations/${item.id}`}
+                    href={navigationHref(`/dashboard/conversations/${item.id}`)}
                     className="feed-item"
                     key={item.id}
                   >
@@ -399,7 +381,7 @@ export default function Dashboard() {
               <p className="eyebrow">Latest activity</p>
               <h2>Recent leads</h2>
             </div>
-            <Link href="/dashboard/leads" className="text-link">
+            <Link href={navigationHref('/dashboard/leads')} className="text-link">
               View all →
             </Link>
           </div>
@@ -418,7 +400,7 @@ export default function Dashboard() {
           ) : (
             <div className="feed-list">
               {leads.map(lead => (
-                <Link href={`/dashboard/leads/${lead.id}`} className="feed-item" key={lead.id}>
+                <Link href={navigationHref(`/dashboard/leads/${lead.id}`)} className="feed-item" key={lead.id}>
                   <div className="feed-avatar">
                     {getLeadInitials(lead.name, lead.organization)}
                   </div>
@@ -460,7 +442,7 @@ export default function Dashboard() {
               <p className="eyebrow">CRM queue</p>
               <h2>Follow-ups needing attention</h2>
             </div>
-            <Link href="/dashboard/follow-ups" className="text-link">
+            <Link href={navigationHref('/dashboard/follow-ups')} className="text-link">
               View all →
             </Link>
           </div>
@@ -486,7 +468,7 @@ export default function Dashboard() {
                 .map(item => {
                   const isOverdue = new Date(item.scheduledAt).getTime() < now;
                   return (
-                    <Link href="/dashboard/follow-ups" className="attention-item" key={item.id}>
+                    <Link href={navigationHref('/dashboard/follow-ups')} className="attention-item" key={item.id}>
                       <div className={`attention-avatar ${isOverdue ? 'is-overdue' : ''}`}>
                         <svg className="attention-avatar-icon" viewBox="0 0 20 20" fill="currentColor">
                           <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm1-12a1 1 0 10-2 0v4a1 1 0 00.293.707l2.828 2.829a1 1 0 101.415-1.415L11 9.586V6z" clipRule="evenodd" />
@@ -512,5 +494,13 @@ export default function Dashboard() {
         </section>
       </div>
     </div>
+  );
+}
+
+export default function Dashboard() {
+  return (
+    <Suspense fallback={<div className="page-container"><div className="skeleton-grid" /></div>}>
+      <DashboardContent />
+    </Suspense>
   );
 }
