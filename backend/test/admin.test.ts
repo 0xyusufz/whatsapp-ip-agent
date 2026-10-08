@@ -45,6 +45,15 @@ test.describe('Admin API', () => {
     await app.close();
   });
 
+  async function getAuthenticatedCookie() {
+    const response = await app.inject({
+      method: 'POST',
+      url: '/admin/login',
+      payload: { username: 'admin_test', password: 'password123' }
+    });
+    return `auth_token=${response.cookies.find((item: any) => item.name === 'auth_token').value}`;
+  }
+
   test('1. POST /admin/login handles valid and invalid credentials', async () => {
     const resFail = await app.inject({
       method: 'POST',
@@ -393,6 +402,155 @@ test.describe('Admin API', () => {
       url: '/admin/stats'
     });
     assert.strictEqual(res.statusCode, 401);
+  });
+
+  test('6d. GET /admin/stats aggregates all Leads by status and flow type independently of pagination', async () => {
+    const conversation = await prisma.conversation.findFirstOrThrow({
+      where: { externalUserId: 'user1' }
+    });
+    const statuses = ['NEW', 'CONTACTED', 'QUALIFIED', 'IN_PROGRESS'] as const;
+    const flowTypes = ['patent', 'trademark', 'design'] as const;
+    const rows = Array.from({ length: 105 }, (_, index) => ({
+      conversationId: conversation.id,
+      name: `Lead ${index}`,
+      organization: 'Aggregate Test',
+      email: `aggregate-${index}@test.com`,
+      mobile: '1234',
+      city: 'NY',
+      preferredComm: '1',
+      flowType: flowTypes[index % flowTypes.length],
+      status: statuses[index % statuses.length],
+      answers: {}
+    }));
+    await prisma.lead.createMany({ data: rows });
+
+    const cookie = await getAuthenticatedCookie();
+    const [statsResponse, pageResponse] = await Promise.all([
+      app.inject({
+        method: 'GET',
+        url: '/admin/stats',
+        headers: { cookie }
+      }),
+      app.inject({
+        method: 'GET',
+        url: '/admin/leads?page=1&limit=100',
+        headers: { cookie }
+      })
+    ]);
+
+    assert.strictEqual(statsResponse.statusCode, 200);
+    assert.strictEqual(pageResponse.statusCode, 200);
+    const stats = JSON.parse(statsResponse.payload);
+    const page = JSON.parse(pageResponse.payload);
+    assert.strictEqual(stats.totalLeads, 106);
+    assert.strictEqual(page.leads.length, 100);
+    assert.strictEqual(page.pagination.total, 106);
+    assert.strictEqual(await prisma.lead.count({ where: { conversationId: conversation.id } }), 106);
+
+    const expectedByStatus: Record<string, number> = { NEW: 1 };
+    const expectedByFlowType: Record<string, number> = { patent: 1 };
+    for (const row of rows) {
+      expectedByStatus[row.status] = (expectedByStatus[row.status] ?? 0) + 1;
+      expectedByFlowType[row.flowType] = (expectedByFlowType[row.flowType] ?? 0) + 1;
+    }
+    assert.deepStrictEqual(stats.byStatus, expectedByStatus);
+    assert.deepStrictEqual(stats.byFlowType, expectedByFlowType);
+    assert.strictEqual(Object.values(stats.byStatus).reduce<number>((sum, count) => sum + Number(count), 0), 106);
+    assert.strictEqual(Object.values(stats.byFlowType).reduce<number>((sum, count) => sum + Number(count), 0), 106);
+  });
+
+  test('6e. GET /admin/stats applies date bounds and defaults to all Leads', async () => {
+    const conversation = await prisma.conversation.findFirstOrThrow({
+      where: { externalUserId: 'user1' }
+    });
+    const now = Date.now();
+    await prisma.lead.createMany({
+      data: [
+        {
+          conversationId: conversation.id,
+          name: 'Older Lead',
+          organization: 'Date Test',
+          email: 'older@test.com',
+          mobile: '1234',
+          city: 'NY',
+          preferredComm: '1',
+          flowType: 'patent',
+          status: 'NEW',
+          answers: {},
+          createdAt: new Date(now - 3 * 24 * 60 * 60 * 1000)
+        },
+        {
+          conversationId: conversation.id,
+          name: 'In Range Lead',
+          organization: 'Date Test',
+          email: 'in-range@test.com',
+          mobile: '1234',
+          city: 'NY',
+          preferredComm: '1',
+          flowType: 'trademark',
+          status: 'CONTACTED',
+          answers: {},
+          createdAt: new Date(now - 36 * 60 * 60 * 1000)
+        },
+        {
+          conversationId: conversation.id,
+          name: 'Newer Lead',
+          organization: 'Date Test',
+          email: 'newer@test.com',
+          mobile: '1234',
+          city: 'NY',
+          preferredComm: '1',
+          flowType: 'design',
+          status: 'QUALIFIED',
+          answers: {},
+          createdAt: new Date(now - 12 * 60 * 60 * 1000)
+        }
+      ]
+    });
+
+    const cookie = await getAuthenticatedCookie();
+    const [allTimeResponse, rangedResponse] = await Promise.all([
+      app.inject({
+        method: 'GET',
+        url: '/admin/stats',
+        headers: { cookie }
+      }),
+      app.inject({
+        method: 'GET',
+        url: `/admin/stats?dateFrom=${encodeURIComponent(new Date(now - 2 * 24 * 60 * 60 * 1000).toISOString())}&dateTo=${encodeURIComponent(new Date(now - 24 * 60 * 60 * 1000).toISOString())}`,
+        headers: { cookie }
+      })
+    ]);
+
+    assert.strictEqual(allTimeResponse.statusCode, 200);
+    assert.strictEqual(rangedResponse.statusCode, 200);
+    const allTime = JSON.parse(allTimeResponse.payload);
+    const ranged = JSON.parse(rangedResponse.payload);
+    assert.strictEqual(allTime.totalLeads, 4);
+    assert.strictEqual(ranged.totalLeads, 1);
+    assert.deepStrictEqual(ranged.byStatus, { CONTACTED: 1 });
+    assert.deepStrictEqual(ranged.byFlowType, { trademark: 1 });
+  });
+
+  test('6f. GET /admin/stats rejects invalid and reversed date bounds', async () => {
+    const cookie = await getAuthenticatedCookie();
+    const from = new Date('2026-10-08T00:00:00.000Z').toISOString();
+    const to = new Date('2026-10-07T00:00:00.000Z').toISOString();
+    const invalidUrls = [
+      '/admin/stats?dateFrom=not-a-date',
+      '/admin/stats?dateFrom=2026-02-30',
+      '/admin/stats?dateTo=not-a-date',
+      `/admin/stats?dateFrom=${encodeURIComponent(from)}&dateTo=${encodeURIComponent(to)}`
+    ];
+
+    for (const url of invalidUrls) {
+      const response = await app.inject({
+        method: 'GET',
+        url,
+        headers: { cookie }
+      });
+      assert.strictEqual(response.statusCode, 400, url);
+    }
   });
 
   test('7. Lead status is protected, validated, persisted, and returned', async () => {

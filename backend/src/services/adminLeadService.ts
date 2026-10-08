@@ -211,17 +211,36 @@ export class AdminLeadService {
     });
   }
 
-  async getStats() {
-    const [totalLeads, byFlowType] = await Promise.all([
-      prisma.lead.count(),
+  async getStats(filter: Pick<LeadFilter, 'dateFrom' | 'dateTo'> = {}) {
+    const where = filter.dateFrom || filter.dateTo
+      ? {
+          createdAt: {
+            ...(filter.dateFrom ? { gte: new Date(filter.dateFrom) } : {}),
+            ...(filter.dateTo ? { lt: new Date(filter.dateTo) } : {})
+          }
+        }
+      : {};
+
+    const [totalLeads, byStatus, byFlowType] = await Promise.all([
+      prisma.lead.count({ where }),
+      prisma.lead.groupBy({
+        by: ['status'],
+        where,
+        _count: true
+      }),
       prisma.lead.groupBy({
         by: ['flowType'],
+        where,
         _count: true
       })
     ]);
 
     return {
       totalLeads,
+      byStatus: byStatus.reduce((acc, curr) => {
+        acc[curr.status] = curr._count;
+        return acc;
+      }, {} as Partial<Record<AdminLeadStatus, number>>),
       byFlowType: byFlowType.reduce((acc, curr) => {
         acc[curr.flowType] = curr._count;
         return acc;

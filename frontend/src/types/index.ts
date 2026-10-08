@@ -50,6 +50,7 @@ export interface IncompleteConversation {
 
 export interface LeadStats {
   totalLeads: number;
+  byStatus: Partial<Record<LeadStatus, number>>;
   byFlowType: Record<string, number>;
 }
 

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { fetchApi } from '@/lib/api';
-import { FollowUp, IncompleteConversation, Lead, LeadStats } from '@/types';
+import { FollowUp, IncompleteConversation, Lead, LeadStats, LeadStatus } from '@/types';
 import { formatWhatsAppDisplayIdentity, formatStepDisplay } from '@/lib/formatters';
 
 function formatDate(value: string) {
@@ -27,12 +27,37 @@ function getLeadInitials(name?: string, org?: string): string {
   return 'IP';
 }
 
+function getStatsDateParams(range: string, now = new Date()): string {
+  if (range === 'all_time') return '';
+
+  let dateFrom: Date;
+  if (range === 'current_month') {
+    const parts = new Intl.DateTimeFormat('en', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: 'numeric'
+    }).formatToParts(now);
+    const year = Number(parts.find(part => part.type === 'year')?.value);
+    const month = Number(parts.find(part => part.type === 'month')?.value);
+    dateFrom = new Date(Date.UTC(year, month - 1, 1) - 330 * 60 * 1000);
+  } else {
+    const days = range === 'last_30_days' ? 30 : 7;
+    dateFrom = new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
+  }
+
+  const query = new URLSearchParams({
+    dateFrom: dateFrom.toISOString(),
+    dateTo: now.toISOString()
+  });
+  return `?${query.toString()}`;
+}
+
 export default function Dashboard() {
+  const [timeRange, setTimeRange] = useState('current_month');
   const [stats, setStats] = useState<LeadStats | null>(null);
   const [leads, setLeads] = useState<Lead[]>([]);
   const [incomplete, setIncomplete] = useState<IncompleteConversation[]>([]);
   const [followUps, setFollowUps] = useState<FollowUp[]>([]);
-  const [statusLeads, setStatusLeads] = useState<Lead[]>([]);
   const [now] = useState(() => Date.now());
   const [loading, setLoading] = useState(true);
   const [loaded, setLoaded] = useState(false);
@@ -42,18 +67,16 @@ export default function Dashboard() {
     setLoading(true);
     setError('');
     try {
-      const [statsData, leadsData, conversationsData, followUpsData, statusLeadsData] = await Promise.all([
-        fetchApi('/admin/stats'),
+      const [statsData, leadsData, conversationsData, followUpsData] = await Promise.all([
+        fetchApi(`/admin/stats${getStatsDateParams(timeRange)}`),
         fetchApi('/admin/leads?page=1&limit=5'),
         fetchApi('/admin/conversations'),
-        fetchApi('/admin/follow-ups'),
-        fetchApi('/admin/leads?page=1&limit=100')
+        fetchApi('/admin/follow-ups')
       ]);
       setStats(statsData);
       setLeads(leadsData.leads || []);
       setIncomplete(conversationsData.conversations || []);
       setFollowUps(followUpsData.followUps || []);
-      setStatusLeads(statusLeadsData.leads || []);
       setLoaded(true);
     } catch {
       setLoaded(false);
@@ -61,14 +84,12 @@ export default function Dashboard() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [timeRange]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => { void load(); }, 0);
     return () => window.clearTimeout(timer);
   }, [load]);
-
-  const [timeRange, setTimeRange] = useState('current_month');
 
   const timeRanges = [
     { id: 'current_month', label: 'This Month', shortLabel: 'Month' },
@@ -77,13 +98,10 @@ export default function Dashboard() {
     { id: 'all_time', label: 'All Time', shortLabel: 'All' }
   ];
 
-  const statusCounts = statusLeads.reduce<Record<string, number>>((counts, lead) => {
-    counts[lead.status] = (counts[lead.status] || 0) + 1;
-    return counts;
-  }, {});
+  const statusCounts = stats?.byStatus ?? {};
   const pendingFollowUps = followUps.filter(item => item.status === 'PENDING');
   const overdueFollowUps = pendingFollowUps.filter(item => new Date(item.scheduledAt).getTime() < now);
-  const statusOrder = ['NEW', 'CONTACTED', 'QUALIFIED', 'IN_PROGRESS', 'ON_HOLD', 'CONVERTED', 'NOT_INTERESTED', 'CLOSED'];
+  const statusOrder: LeadStatus[] = ['NEW', 'CONTACTED', 'QUALIFIED', 'IN_PROGRESS', 'ON_HOLD', 'CONVERTED', 'NOT_INTERESTED', 'CLOSED'];
   const statusLabels: Record<string, string> = { NEW: 'New', CONTACTED: 'Contacted', QUALIFIED: 'Qualified', IN_PROGRESS: 'In progress', ON_HOLD: 'On hold', CONVERTED: 'Converted', NOT_INTERESTED: 'Not interested', CLOSED: 'Closed' };
   const flowLabels: Record<string, string> = {
     patent: 'Patent',
@@ -263,7 +281,7 @@ export default function Dashboard() {
                 <svg className="pipeline-badge-icon" viewBox="0 0 20 20" fill="currentColor">
                   <path fillRule="evenodd" d="M3 3a1 1 0 011-1h12a1 1 0 011 1v3a1 1 0 01-.293.707L12 11.414V15a1 1 0 01-.293.707l-2 2A1 1 0 018 17v-5.586L3.293 6.707A1 1 0 013 6V3z" clipRule="evenodd" />
                 </svg>
-                <span>{statusLeads.length} leads total</span>
+                <span>{stats?.totalLeads ?? 0} leads total</span>
               </span>
             </div>
           </div>
@@ -271,7 +289,7 @@ export default function Dashboard() {
           <div className="status-summary-grid">
             {statusOrder.map(status => {
               const count = statusCounts[status] || 0;
-              const pct = statusLeads.length > 0 ? (count / statusLeads.length) * 100 : 0;
+              const pct = stats && stats.totalLeads > 0 ? (count / stats.totalLeads) * 100 : 0;
               return (
                 <Link
                   key={status}

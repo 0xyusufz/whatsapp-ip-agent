@@ -14,6 +14,17 @@ const adminRoutes: FastifyPluginAsync = async (server: FastifyInstance) => {
   const failedLoginAttempts = new Map<string, number[]>();
   const loginAttemptLimit = 5;
   const loginAttemptWindowMs = 15 * 60 * 1000;
+  const parseStatsDate = (value: unknown): Date | undefined | null => {
+    if (value === undefined) return undefined;
+    if (typeof value !== 'string' || !value.trim()) return null;
+
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return null;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(value) && date.toISOString().slice(0, 10) !== value) {
+      return null;
+    }
+    return date;
+  };
 
   const loginKey = (request: FastifyRequest) => {
     const body = request.body as { username?: string } | undefined;
@@ -328,7 +339,23 @@ const adminRoutes: FastifyPluginAsync = async (server: FastifyInstance) => {
     });
 
     protectedServer.get('/admin/stats', async (request, reply) => {
-      const stats = await adminLeadService.getStats();
+      const query = request.query as { dateFrom?: unknown; dateTo?: unknown };
+      const dateFrom = parseStatsDate(query.dateFrom);
+      const dateTo = parseStatsDate(query.dateTo);
+      if (dateFrom === null) {
+        return reply.status(400).send({ error: 'dateFrom must be a valid date' });
+      }
+      if (dateTo === null) {
+        return reply.status(400).send({ error: 'dateTo must be a valid date' });
+      }
+      if (dateFrom && dateTo && dateFrom > dateTo) {
+        return reply.status(400).send({ error: 'dateFrom must be before or equal to dateTo' });
+      }
+
+      const stats = await adminLeadService.getStats({
+        dateFrom: dateFrom?.toISOString(),
+        dateTo: dateTo?.toISOString()
+      });
       return stats;
     });
   });
