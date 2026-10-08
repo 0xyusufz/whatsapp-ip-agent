@@ -76,7 +76,7 @@ function IncompleteConversationsContent() {
               <tr key={conversation.id}>
                 <td><Link href={navigationHref(`/dashboard/conversations/${conversation.id}`)} className="lead-cell"><span className="avatar">{formatWhatsAppDisplayIdentity(conversation.externalUserId).slice(0, 1)}</span><span><strong>{formatWhatsAppDisplayIdentity(conversation.externalUserId)}</strong><small>Incomplete enquiry</small></span></Link></td>
                 <td>{conversation.channel}</td>
-                <td><span className="progress-track"><span style={{ width: `${Math.min(92, Math.max(12, Object.keys(conversation.data || {}).filter(key => key !== '_conversationMeta').length * 14))}%` }} /></span><small className="progress-label">{Object.keys(conversation.data || {}).filter(key => key !== '_conversationMeta').length} collected</small></td>
+                <td><span className="progress-track"><span style={{ width: `${conversation.progress.percentage}%` }} /></span><small className="progress-label">{conversation.progress.answered} of {conversation.progress.total} questions ({conversation.progress.percentage}%)</small></td>
                 <td>{conversation.currentQuestionId || 'Main menu'}</td>
                 <td>{new Date(conversation.updatedAt).toLocaleString()}</td>
                 <td><Link href={navigationHref(`/dashboard/conversations/${conversation.id}`)}>View</Link></td>

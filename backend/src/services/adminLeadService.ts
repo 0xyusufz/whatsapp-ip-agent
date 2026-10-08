@@ -1,6 +1,7 @@
 import prisma from '../db/prisma';
 import { LeadStatus } from '@prisma/client';
 import { createActivity } from './adminActivityService';
+import { getQuestionnaireProgress } from '../engine/questionnaireProgress';
 
 export interface LeadFilter {
   page?: number;
@@ -102,7 +103,7 @@ export class AdminLeadService {
       };
     }
 
-    return prisma.conversation.findMany({
+    const conversations = await prisma.conversation.findMany({
       where,
       orderBy: { updatedAt: 'desc' },
       select: {
@@ -112,13 +113,21 @@ export class AdminLeadService {
         currentQuestionId: true,
         isCompleted: true,
         createdAt: true,
-        updatedAt: true
+        updatedAt: true,
+        data: true
       }
     });
+    return conversations.map(({ data, ...conversation }) => ({
+      ...conversation,
+      progress: getQuestionnaireProgress(
+        conversation.currentQuestionId,
+        data as Record<string, unknown>
+      )
+    }));
   }
 
   async getIncompleteConversationById(id: string) {
-    return prisma.conversation.findFirst({
+    const conversation = await prisma.conversation.findFirst({
       where: { id, isCompleted: false },
       select: {
         id: true,
@@ -131,6 +140,14 @@ export class AdminLeadService {
         data: true
       }
     });
+    if (!conversation) return null;
+    return {
+      ...conversation,
+      progress: getQuestionnaireProgress(
+        conversation.currentQuestionId,
+        conversation.data as Record<string, unknown>
+      )
+    };
   }
 
   async getLeads(filter: LeadFilter) {

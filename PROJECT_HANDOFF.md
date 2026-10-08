@@ -1,10 +1,10 @@
 # WhatsApp IP Agent — Project Handoff
 
 **Document purpose:** Living, durable context for any agent taking over this repository.
-**Last updated:** 2026-10-08 16:21 (+05:30)
+**Last updated:** 2026-10-08 17:03 (+05:30)
 **Repository:** `0xyusufz/whatsapp-ip-agent`
 **Current branch:** `main`
-**Current HEAD:** `da7da90` (`Complete AUD-004 follow-up terminal protection`)
+**Current HEAD:** `588c06e` (`Complete AUD-005 admin lead query validation`)
 **Remote state:** UNKNOWN; not checked during this documentation update.
 
 > This document describes the current repository and working-tree state. It is not permission to commit, push, deploy, modify production, or alter the database.
@@ -40,7 +40,7 @@ If a future agent changes a file, it must update this document before finishing.
 
 The project is a deterministic WhatsApp IP enquiry agent for GenioBrain IP Solution. The questionnaire engine, PostgreSQL persistence, Meta integration, Evolution integration, admin dashboard, n8n notification path, Docker/Caddy deployment, outbound outbox, retry logic, and production-hardening foundations are already implemented.
 
-AUD-001 through AUD-005 are recorded as VERIFIED in the audit tracker. AUD-003 pipeline status filtering is committed as `5928f5e`; AUD-004 follow-up terminal-state protection is committed in HEAD `da7da90`. AUD-005 Admin Lead query validation passed the 26-test Admin API suite, backend build/TypeScript, Prisma validation, production Docker rebuild, and live `/api/admin/leads` verification. AUD-005 remains uncommitted in three backend files; its verification documentation is being recorded in this update. No commit or push has been made for AUD-005.
+AUD-001 through AUD-005 are committed and recorded as VERIFIED in the audit tracker. Current HEAD is `588c06e`, which contains AUD-005. AUD-006 accurate incomplete-conversation progress is implemented and verified by 27/27 Admin API tests, backend build, frontend TypeScript check, frontend production build, and `git diff --check`. AUD-006 is uncommitted in six application/test files; this update records its verified status in the two project documents. No AUD-006 commit or push has been made.
 
 The current uncommitted CRM correction also supports multiple independent enquiry
 records per Conversation. The one-to-many relation is represented by the
@@ -57,25 +57,29 @@ The most important current product rule is:
 Current status:
 
 ```text
- M backend/src/routes/admin.ts
+ M backend/src/engine/questionnaireProgress.ts
  M backend/src/services/adminLeadService.ts
  M backend/test/admin.test.ts
- M PROJECT_AUDIT_TRACKER.md
- M PROJECT_HANDOFF.md
+ M frontend/src/app/dashboard/conversations/[id]/page.tsx
+ M frontend/src/app/dashboard/conversations/page.tsx
+ M frontend/src/types/index.ts
 ```
 
 There are:
-- HEAD remains `da7da90`; AUD-004 is committed and AUD-005 has not been committed.
-- There are no staged changes. AUD-005 has not been pushed. A production Docker rebuild and live endpoint verification passed; deployment state is UNKNOWN.
-- The three AUD-005 implementation/test changes are limited to the files below. This documentation update changes only `PROJECT_AUDIT_TRACKER.md` and `PROJECT_HANDOFF.md`.
+- HEAD is `588c06e`; AUD-001 through AUD-005 are committed. AUD-006 remains uncommitted.
+- There are no staged changes. AUD-006 has not been committed or pushed.
+- Exactly six AUD-006 application/test files are modified or added. This documentation update modifies only `PROJECT_AUDIT_TRACKER.md` and `PROJECT_HANDOFF.md`.
 
-The current uncommitted AUD-005 files are:
+The current uncommitted AUD-006 files are:
 
 | File | Role | Scope |
 |---|---|---|
-| `backend/src/routes/admin.ts` | Admin Leads API | Validates all supported query parameters before calling the service; invalid supplied values return HTTP 400 |
-| `backend/src/services/adminLeadService.ts` | Admin Leads service | Rejects invalid direct-call filters while retaining valid defaults and query behavior |
-| `backend/test/admin.test.ts` | Admin API integration tests | Covers valid and invalid query parameters, duplicate values, defaults, pagination, dates, and valid filter combinations |
+| `backend/src/engine/questionnaireProgress.ts` | Shared questionnaire progress calculation | Derives route totals and progress from the existing questionnaire definitions and active state |
+| `backend/src/services/adminLeadService.ts` | Incomplete-conversation API service | Adds compact progress to list/detail results while omitting raw data from list results |
+| `backend/test/admin.test.ts` | Admin API regression tests | Covers all five paths, progress edge cases, list privacy, and detail consistency |
+| `frontend/src/types/index.ts` | Incomplete conversation API type | Defines the progress object returned by the backend |
+| `frontend/src/app/dashboard/conversations/page.tsx` | Incomplete-conversation list | Displays backend-calculated progress |
+| `frontend/src/app/dashboard/conversations/[id]/page.tsx` | Incomplete-conversation detail | Displays the same backend-calculated progress |
 
 Do not discard these changes without reviewing them. Do not modify unrelated user work.
 
@@ -704,6 +708,20 @@ AUD-005 Admin Lead query validation:
 | `git diff --check` | Passed |
 | Scope | Three backend implementation/test files plus the two project-status documents; no schema or migration files |
 
+AUD-006 Accurate incomplete-conversation progress:
+
+| Validation | Result |
+|---|---|
+| Admin API tests | Passed 27/27 against the isolated test database |
+| Questionnaire paths | All five paths covered: Patent, Trademark, Design Registration, Copyright, and Not Sure |
+| Progress edge cases | Covered: `0/1/0%` before selection, main-menu selection, active-question exclusion, empty optional Trademark class, conditional Phone Call, non-phone communication, stale `shared_comm`, and internal/derived fields |
+| List/detail contract | List includes progress and omits raw `data`; detail returns matching progress |
+| Backend build | Passed |
+| Frontend TypeScript check | Passed |
+| Frontend production build | Passed |
+| `git diff --check` | Passed |
+| Scope | Six AUD-006 application/test files; no schema/migration, questionnaire engine/definition, or unrelated changes |
+
 ## 15. Current test blocker
 
 The full backend suite was not run for the AUD-001 implementation because its harness resets the database. Focused durable-inbox and lifecycle tests passed, as did backend build, Prisma validation, and `git diff --check`.
@@ -732,8 +750,8 @@ The remaining failure is associated with asynchronous lifecycle/test synchroniza
 
 ## 16. Immediate next work
 
-1. Review the three uncommitted AUD-005 files and commit only with explicit authorization.
-2. AUD-001 through AUD-005 are VERIFIED. Keep any future implementation separate from their reviewed scopes.
+1. Review the six uncommitted AUD-006 files and commit only with explicit authorization.
+2. AUD-001 through AUD-006 are VERIFIED; AUD-001 through AUD-005 are committed.
 3. Await the user's direction for the next tracker item.
 4. Do not commit, push, or deploy without applicable authorization.
 
@@ -862,7 +880,7 @@ Do not add:
 
 ## 21. Commit/push/deploy policy
 
-The AUD-005 backend implementation/test files remain uncommitted and unpushed until:
+The AUD-006 implementation/test files remain uncommitted and unpushed until:
 
 1. the exact diff is reviewed;
 2. explicit authorization is given to commit or push.
@@ -882,19 +900,25 @@ Never deploy unreviewed or uncommitted source. Deploy only the exact reviewed co
 ```text
 [ ] Read this file completely.
 [ ] Run git status --short.
-[ ] Review the three uncommitted AUD-005 files; do not alter AUD-001 through AUD-004.
-[ ] Preserve the verified Admin Lead query validation and regression coverage.
+[ ] Review the six uncommitted AUD-006 files; do not alter AUD-001 through AUD-005.
+[ ] Preserve the verified questionnaire-aware conversation progress contract and regression coverage.
 [ ] Do not commit, push, or deploy without authorization.
 [ ] Await direction before beginning another audit item.
 ```
 
 ## 23. Bottom line
 
-The repository is a deterministic WhatsApp IP enquiry agent with Meta and Evolution support. AUD-001 through AUD-005 are recorded VERIFIED. AUD-003 is committed as `5928f5e`; AUD-004 is committed in HEAD `da7da90`. AUD-005 query validation is VERIFIED: the focused Admin API suite passed 26/26, backend build/TypeScript and Prisma validation passed, the production Docker rebuild and live `/api/admin/leads` checks passed, and no schema/migration changes were made. AUD-005 remains uncommitted in exactly three backend implementation/test files.
+The repository is a deterministic WhatsApp IP enquiry agent with Meta and Evolution support. AUD-001 through AUD-006 are recorded VERIFIED; AUD-001 through AUD-005 are committed, with current HEAD `588c06e`. AUD-006 questionnaire-aware incomplete-conversation progress passed the Admin API suite 27/27, backend build, frontend TypeScript check, frontend production build, and `git diff --check`. Its regression coverage includes all five paths and stale `shared_comm`/Phone Call data. No schema/migration or questionnaire engine/definition changes were made. AUD-006 remains uncommitted in exactly six application/test files.
 
-The Evolution webhook authentication/integration passed a controlled production verification after disabling the global webhook; this does not verify the Meta live path. A separate Meta-active Evolution test synchronization issue remains pending and is not evidence of a broken Meta provider. Broader production/VPS/AWS/TLS/backup state remains UNKNOWN except for the explicitly recorded narrow verifications. No commit or push has been made for AUD-005.
+The Evolution webhook authentication/integration passed a controlled production verification after disabling the global webhook; this does not verify the Meta live path. A separate Meta-active Evolution test synchronization issue remains pending and is not evidence of a broken Meta provider. Broader production/VPS/AWS/TLS/backup state remains UNKNOWN except for the explicitly recorded narrow verifications. No commit or push has been made for AUD-006.
 
 ## 24. Change log
+
+### 2026-10-08 17:03 (+05:30)
+
+- Marked AUD-006 VERIFIED in `PROJECT_AUDIT_TRACKER.md`. Recorded 27/27 Admin API tests, backend build, frontend TypeScript check, frontend production build, `git diff --check`, all five questionnaire paths, and the stale `shared_comm`/Phone Call regression.
+- Reconciled the handoff with the actual repository: HEAD is `588c06e`; AUD-001 through AUD-005 are committed; AUD-006 is uncommitted in six application/test files.
+- Confirmed no schema/migration changes, no questionnaire engine/definition changes, and no unrelated files. Only the tracker and handoff were modified for this documentation update; no commit or push was made.
 
 ### 2026-10-08 16:21 (+05:30)
 

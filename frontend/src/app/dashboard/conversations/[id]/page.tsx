@@ -49,7 +49,7 @@ function IncompleteConversationDetailContent({ params }: { params: Promise<{ id:
         <div><strong>Started</strong>{new Date(conversation.createdAt).toLocaleString()}</div>
         <div><strong>Last activity</strong>{new Date(conversation.updatedAt).toLocaleString()}</div>
         <div><strong>Current step</strong>{labelFor(conversation.currentQuestionId || 'main_menu')}</div>
-        <div><strong>Progress</strong><span className="progress-track detail-progress"><span style={{ width: `${Math.min(92, Math.max(12, Object.keys(conversation.data || {}).filter(key => key !== '_conversationMeta').length * 14))}%` }} /></span><small>{Object.keys(conversation.data || {}).filter(key => key !== '_conversationMeta').length} answers collected</small></div>
+        <div><strong>Progress</strong><span className="progress-track detail-progress"><span style={{ width: `${conversation.progress.percentage}%` }} /></span><small>{conversation.progress.answered} of {conversation.progress.total} questions ({conversation.progress.percentage}%)</small></div>
       </div>
       <div className="current-step"><p className="eyebrow">Current step</p><strong>{labelFor(conversation.currentQuestionId || 'main_menu')}</strong><span>Waiting for customer response</span></div>
       <h2>Collected enquiry details</h2>

@@ -4,6 +4,7 @@ import assert from 'node:assert';
 import { buildApp } from '../src/app';
 import prisma from '../src/db/prisma';
 import { env } from '../src/config/env';
+import { getQuestionnaireProgress } from '../src/engine/questionnaireProgress';
 import {
   adminFollowUpService,
   FollowUpStatusConflictError
@@ -223,7 +224,8 @@ test.describe('Admin API', () => {
       currentQuestionId: 'patent_type',
       isCompleted: false,
       createdAt: body.conversations[0].createdAt,
-      updatedAt: body.conversations[0].updatedAt
+      updatedAt: body.conversations[0].updatedAt,
+      progress: { answered: 1, total: 10, percentage: 10 }
     });
     assert.strictEqual('data' in body.conversations[0], false);
 
@@ -248,7 +250,8 @@ test.describe('Admin API', () => {
       isCompleted: false,
       createdAt: body.conversations[0].createdAt,
       updatedAt: body.conversations[0].updatedAt,
-      data: { flowType: 'patent' }
+      data: { flowType: 'patent' },
+      progress: { answered: 1, total: 10, percentage: 10 }
     });
 
     const completed = await prisma.conversation.findFirst({
@@ -267,6 +270,164 @@ test.describe('Admin API', () => {
       headers: { cookie: validCookie }
     });
     assert.strictEqual(missingDetail.statusCode, 404);
+  });
+
+  test('3c. Incomplete conversation progress follows all five questionnaire paths', async () => {
+    const validCookie = await getAuthenticatedCookie();
+    const cases = [
+      {
+        flowType: 'patent',
+        currentQuestionId: 'patent_stage',
+        data: {
+          flowType: 'patent',
+          main_menu: '1',
+          patent_type: '9',
+          _conversationMeta: { continuityPrompt: 'incomplete' },
+          shared_mobile: '15551234567'
+        },
+        expected: { answered: 2, total: 10, percentage: 20 }
+      },
+      {
+        flowType: 'trademark',
+        currentQuestionId: 'shared_name',
+        data: {
+          flowType: 'trademark',
+          main_menu: '2',
+          trademark_what: '1',
+          trademark_desc: 'A product',
+          trademark_usage: '1',
+          trademark_service: '1',
+          trademark_class: '',
+          _conversationMeta: { continuityPrompt: 'incomplete' }
+        },
+        expected: { answered: 6, total: 11, percentage: 55 }
+      },
+      {
+        flowType: 'design',
+        currentQuestionId: 'design_disclosure',
+        data: {
+          flowType: 'design',
+          main_menu: '3',
+          design_product: 'A product',
+          design_distinctive: '1'
+        },
+        expected: { answered: 3, total: 10, percentage: 30 }
+      },
+      {
+        flowType: 'copyright',
+        currentQuestionId: 'shared_email',
+        data: {
+          flowType: 'copyright',
+          main_menu: '4',
+          copyright_type: '1',
+          copyright_completion: '1',
+          copyright_assistance: '1',
+          shared_name: 'Taylor',
+          shared_org: 'Example'
+        },
+        expected: { answered: 6, total: 9, percentage: 67 }
+      },
+      {
+        flowType: 'notsure',
+        currentQuestionId: 'shared_name',
+        data: {
+          flowType: 'notsure',
+          main_menu: '5',
+          notsure_desc: 'An idea'
+        },
+        expected: { answered: 2, total: 7, percentage: 29 }
+      }
+    ] as const;
+
+    const created = await Promise.all(cases.map((item, index) => prisma.conversation.create({
+      data: {
+        channel: 'whatsapp',
+        externalUserId: `progress-${item.flowType}-${index}`,
+        currentQuestionId: item.currentQuestionId,
+        data: item.data,
+        isCompleted: false
+      }
+    })));
+    const preSelection = await prisma.conversation.create({
+      data: {
+        channel: 'whatsapp',
+        externalUserId: 'progress-before-selection',
+        currentQuestionId: 'main_menu',
+        data: { _conversationMeta: { continuityPrompt: 'incomplete' }, shared_mobile: '15550000000' },
+        isCompleted: false
+      }
+    });
+
+    const listResponse = await app.inject({
+      method: 'GET',
+      url: '/admin/conversations',
+      headers: { cookie: validCookie }
+    });
+    assert.strictEqual(listResponse.statusCode, 200);
+    const list = JSON.parse(listResponse.payload).conversations;
+    for (const [index, item] of cases.entries()) {
+      const row = list.find((conversation: any) => conversation.id === created[index].id);
+      assert.deepStrictEqual(row.progress, item.expected, item.flowType);
+      assert.strictEqual('data' in row, false, `${item.flowType} list response must not expose raw data`);
+
+      const detailResponse = await app.inject({
+        method: 'GET',
+        url: `/admin/conversations/${created[index].id}`,
+        headers: { cookie: validCookie }
+      });
+      assert.strictEqual(detailResponse.statusCode, 200);
+      const detail = JSON.parse(detailResponse.payload).conversation;
+      assert.deepStrictEqual(detail.progress, item.expected, `${item.flowType} detail progress`);
+    }
+
+    const preSelectionRow = list.find((conversation: any) => conversation.id === preSelection.id);
+    assert.deepStrictEqual(preSelectionRow.progress, { answered: 0, total: 1, percentage: 0 });
+    assert.strictEqual('data' in preSelectionRow, false);
+    assert.deepStrictEqual(
+      getQuestionnaireProgress('shared_phone_time', {
+        flowType: 'patent',
+        main_menu: '1',
+        patent_type: '9',
+        patent_stage: '1',
+        patent_service: '1',
+        patent_desc: 'An invention',
+        shared_name: 'Taylor',
+        shared_org: 'Example',
+        shared_email: 'taylor@example.com',
+        shared_city: 'Boston',
+        shared_comm: '2'
+      }),
+      { answered: 10, total: 11, percentage: 91 },
+      'Phone Call includes the conditional shared_phone_time question'
+    );
+    assert.deepStrictEqual(
+      getQuestionnaireProgress('shared_comm', {
+        flowType: 'patent',
+        main_menu: '1',
+        patent_type: '9',
+        patent_stage: '1',
+        patent_service: '1',
+        patent_desc: 'An invention',
+        shared_name: 'Taylor',
+        shared_org: 'Example',
+        shared_email: 'taylor@example.com',
+        shared_city: 'Boston',
+        shared_comm: '1'
+      }),
+      { answered: 9, total: 10, percentage: 90 },
+      'Non-phone communication does not include shared_phone_time'
+    );
+    assert.deepStrictEqual(
+      getQuestionnaireProgress('design_disclosure', {
+        flowType: 'design',
+        main_menu: '3',
+        design_product: 'A product',
+        design_distinctive: '1',
+        shared_comm: '2'
+      }),
+      { answered: 3, total: 10, percentage: 30 },
+      'A stale Phone Call answer does not add shared_phone_time before the current path reaches shared_comm'
+    );
   });
 
   test('4. FlowType filtering and search works', async () => {

@@ -45,6 +45,11 @@ export interface IncompleteConversation {
   isCompleted: false;
   createdAt: string;
   updatedAt: string;
+  progress: {
+    answered: number;
+    total: number;
+    percentage: number;
+  };
   data?: Record<string, unknown>;
 }
 

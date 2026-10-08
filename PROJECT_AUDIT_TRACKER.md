@@ -105,11 +105,15 @@ Use only these statuses:
 
 - **Priority:** P1
 - **Area:** Backend + Frontend
-- **Status:** OPEN
+- **Status:** VERIFIED
 - **Problem:** Generic answer-key counting can include internal/derived fields, and the incomplete-conversation list lacks a progress contract.
 - **Preferred response:** Questionnaire-aware progress, for example `{ "progress": { "answered": 4, "total": 8, "percentage": 50 } }`.
 - **Requirements:** Do not expose unnecessary raw questionnaire answers in the list. Test all five questionnaire paths.
-- **Implementation / automated tests / manual verification / evidence / commit:** Pending.
+- **Implementation:** Added shared progress calculation based on the questionnaire definitions and route state. List and detail APIs return `{ answered, total, percentage }`; list responses continue omitting raw questionnaire data. Both frontend surfaces now consume API progress. Phone Call adds `shared_phone_time` only when it is the current active state; stale `shared_comm` data from another path does not affect the total.
+- **Automated tests:** Admin API tests passed 27/27. Regression coverage exercises all five paths, pre-selection progress, optional Trademark class, conditional Phone Call, stale `shared_comm`, derived/internal fields, list privacy, and matching detail progress. Backend build and frontend TypeScript check passed.
+- **Build/checks:** Frontend production build passed; `git diff --check` passed.
+- **Scope:** No schema or migration changes; no questionnaire engine/definition changes; no unrelated files changed.
+- **Commit:** Pending; AUD-006 remains uncommitted.
 
 ### AUD-007 — Full multiple-enquiry regression test
 
