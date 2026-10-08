@@ -5,7 +5,8 @@ import { adminLeadService, LeadFilter, LEAD_STATUSES, AdminLeadStatus } from '..
 import { decodeAnswers } from '../engine/answerDecoder';
 import {
   adminFollowUpService,
-  FollowUpFilter
+  FollowUpFilter,
+  FollowUpStatusConflictError
 } from '../services/adminFollowUpService';
 import { adminNoteService, MAX_NOTE_LENGTH } from '../services/adminNoteService';
 import { adminActivityService } from '../services/adminActivityService';
@@ -351,21 +352,35 @@ const adminRoutes: FastifyPluginAsync = async (server: FastifyInstance) => {
     });
 
     protectedServer.post('/admin/follow-ups/:id/complete', async (request, reply) => {
-      const followUp = await adminFollowUpService.setStatus(
-        (request.params as { id: string }).id,
-        'COMPLETED'
-      );
-      if (!followUp) return reply.status(404).send({ error: 'Follow-up not found' });
-      return { followUp };
+      try {
+        const followUp = await adminFollowUpService.setStatus(
+          (request.params as { id: string }).id,
+          'COMPLETED'
+        );
+        if (!followUp) return reply.status(404).send({ error: 'Follow-up not found' });
+        return { followUp };
+      } catch (error) {
+        if (error instanceof FollowUpStatusConflictError) {
+          return reply.status(409).send({ error: error.message });
+        }
+        throw error;
+      }
     });
 
     protectedServer.post('/admin/follow-ups/:id/cancel', async (request, reply) => {
-      const followUp = await adminFollowUpService.setStatus(
-        (request.params as { id: string }).id,
-        'CANCELLED'
-      );
-      if (!followUp) return reply.status(404).send({ error: 'Follow-up not found' });
-      return { followUp };
+      try {
+        const followUp = await adminFollowUpService.setStatus(
+          (request.params as { id: string }).id,
+          'CANCELLED'
+        );
+        if (!followUp) return reply.status(404).send({ error: 'Follow-up not found' });
+        return { followUp };
+      } catch (error) {
+        if (error instanceof FollowUpStatusConflictError) {
+          return reply.status(409).send({ error: error.message });
+        }
+        throw error;
+      }
     });
 
     protectedServer.get('/admin/stats', async (request, reply) => {

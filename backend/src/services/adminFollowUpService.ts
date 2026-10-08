@@ -5,6 +5,13 @@ import { createActivity } from './adminActivityService';
 export const FOLLOW_UP_STATUSES = ['PENDING', 'COMPLETED', 'CANCELLED'] as const;
 export type AdminFollowUpStatus = typeof FOLLOW_UP_STATUSES[number];
 
+export class FollowUpStatusConflictError extends Error {
+  constructor() {
+    super('Follow-up status transition is not allowed');
+    this.name = 'FollowUpStatusConflictError';
+  }
+}
+
 export type FollowUpFilter = 'upcoming' | 'overdue' | 'completed';
 
 export interface FollowUpInput {
@@ -131,19 +138,27 @@ export class AdminFollowUpService {
       return await prisma.$transaction(async (tx) => {
         const existing = await tx.followUp.findUnique({ where: { id }, select: { leadId: true, status: true } });
         if (!existing) return null;
-        const followUp = await tx.followUp.update({
-          where: { id },
+        if (status === FollowUpStatus.PENDING) throw new FollowUpStatusConflictError();
+        if (existing.status !== FollowUpStatus.PENDING) throw new FollowUpStatusConflictError();
+
+        const updated = await tx.followUp.updateMany({
+          where: { id, status: FollowUpStatus.PENDING },
           data: {
             status: status as FollowUpStatus,
             completedAt: status === 'COMPLETED' ? new Date() : null
-          },
-          select: followUpSelect
+          }
         });
-        if (existing.status !== status) {
-          const type = status === 'COMPLETED' ? 'FOLLOW_UP_COMPLETED' : 'FOLLOW_UP_CANCELLED';
-          const description = status === 'COMPLETED' ? 'Follow-up completed' : 'Follow-up cancelled';
-          await createActivity(tx, existing.leadId, type, description);
+        if (updated.count === 0) {
+          const current = await tx.followUp.findUnique({ where: { id }, select: { status: true } });
+          if (!current) return null;
+          throw new FollowUpStatusConflictError();
         }
+
+        const followUp = await tx.followUp.findUnique({ where: { id }, select: followUpSelect });
+        if (!followUp) return null;
+        const type = status === 'COMPLETED' ? 'FOLLOW_UP_COMPLETED' : 'FOLLOW_UP_CANCELLED';
+        const description = status === 'COMPLETED' ? 'Follow-up completed' : 'Follow-up cancelled';
+        await createActivity(tx, existing.leadId, type, description);
         return followUp;
       });
     } catch (error: any) {

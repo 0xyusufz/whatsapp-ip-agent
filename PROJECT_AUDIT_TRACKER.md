@@ -80,10 +80,14 @@ Use only these statuses:
 
 - **Priority:** P1
 - **Area:** Backend
-- **Status:** OPEN
+- **Status:** VERIFIED
 - **Problem:** UI controls may hide invalid actions, but the backend must enforce state transitions.
 - **Expected:** `PENDING` may transition to `COMPLETED` or `CANCELLED`. `COMPLETED` and `CANCELLED` are terminal unless a future product decision explicitly allows reopening. Reject illegal API transitions and add tests.
-- **Implementation / automated tests / manual verification / evidence / commit:** Pending.
+- **Implementation:** Enforced terminal-state protection in the service and API. The service conditionally updates only a `PENDING` row and records activity in the same transaction only after a successful transition; missing records preserve `null`/HTTP 404 behavior, and invalid transitions return HTTP 409.
+- **Automated tests:** Admin API suite passed 23/23, including direct service rejection, valid transitions, terminal-transition conflicts, missing records, activity assertions, and concurrent complete/cancel requests. The concurrency regression passed with exactly one winner and one transition activity. Backend TypeScript build, Prisma validation, and `git diff --check` passed.
+- **Manual verification:** Docker/admin UI verification passed for `PENDING → COMPLETED`, `PENDING → CANCELLED`, both terminal-state protections, and activity/history.
+- **Scope/evidence:** Final AUD-004 scope audit passed. Changes are limited to `backend/src/routes/admin.ts`, `backend/src/services/adminFollowUpService.ts`, and `backend/test/admin.test.ts`; no schema or migration change was needed.
+- **Commit:** Pending; AUD-004 remains uncommitted at HEAD `5928f5e`.
 
 ### AUD-005 — Admin Lead query validation
 

@@ -1,11 +1,11 @@
 # WhatsApp IP Agent — Project Handoff
 
 **Document purpose:** Living, durable context for any agent taking over this repository.
-**Last updated:** 2026-10-08 10:09 (+05:30)
+**Last updated:** 2026-10-08 15:49 (+05:30)
 **Repository:** `0xyusufz/whatsapp-ip-agent`
 **Current branch:** `main`
-**Current HEAD:** `8160b376979594f0fb69cde30dd2f14e62089b96`
-**Remote state:** `origin/main` points to the same commit.
+**Current HEAD:** `5928f5e` (`Complete AUD-003 pipeline status filtering`)
+**Remote state:** UNKNOWN; not checked during this documentation update.
 
 > This document describes the current repository and working-tree state. It is not permission to commit, push, deploy, modify production, or alter the database.
 
@@ -40,7 +40,7 @@ If a future agent changes a file, it must update this document before finishing.
 
 The project is a deterministic WhatsApp IP enquiry agent for GenioBrain IP Solution. The questionnaire engine, PostgreSQL persistence, Meta integration, Evolution integration, admin dashboard, n8n notification path, Docker/Caddy deployment, outbound outbox, retry logic, and production-hardening foundations are already implemented.
 
-The completed-conversation contract, Evolution webhook test synchronization work, WhatsApp sender-mobile change, frontend CRM UX pass, local HTTPS/API development setup, persisted Lead status capability, and persistent CRM Follow-ups are implemented. The AUD-001 durable inbound inbox is implemented, and the Evolution webhook integration has now passed a controlled production verification. Current AUD-001 source/test and Evolution Compose changes remain uncommitted. The full backend test suite was intentionally not run for AUD-001 because its test harness resets the database. No commit or push has been made for this current work.
+AUD-001 and AUD-002 are recorded as VERIFIED in the audit tracker. AUD-003 pipeline status filtering is VERIFIED and committed as `5928f5e`. AUD-004 Follow-up terminal-state protection is implemented and verified by focused database-backed API tests, backend build, Prisma validation, concurrency regression, manual Docker/admin UI verification, and a final scope audit; its three implementation/test files remain uncommitted. No commit or push has been made for AUD-004. AUD-005 and later tracker items remain open; the next audit task is not started.
 
 The current uncommitted CRM correction also supports multiple independent enquiry
 records per Conversation. The one-to-many relation is represented by the
@@ -57,50 +57,28 @@ The most important current product rule is:
 Current status:
 
 ```text
- M PROJECT_HANDOFF.md
- M backend/src/app.ts
- M backend/src/prisma/schema.prisma
- M backend/src/routes/whatsapp.ts
- M backend/src/services/conversationService.ts
- M backend/test/evolution.test.ts
- M backend/test/whatsapp.test.ts
- M docker-compose.prod.yml
-?? PROJECT_AUDIT_TRACKER.md
-?? backend/src/db/repositories/whatsappInboundMessageRepository.ts
-?? backend/src/prisma/migrations/20261007233000_add_durable_whatsapp_inbox/
-?? backend/src/services/whatsappInboundProcessingService.ts
-?? backend/test/appLifecycle.test.ts
-?? backend/test/whatsappInboundProcessing.test.ts
+ M backend/src/routes/admin.ts
+ M backend/src/services/adminFollowUpService.ts
+ M backend/test/admin.test.ts
 ```
 
 There are:
 
-- no staged changes;
-- no local commits ahead of `origin/main`; `main` is currently up to date with `origin/main`;
-- the durable-inbox implementation, its migration/tests, the Evolution Compose setting, and `PROJECT_AUDIT_TRACKER.md` are uncommitted;
-- `PROJECT_HANDOFF.md` is tracked and modified by this handoff update.
+- HEAD remains `5928f5e`; AUD-004 has not been committed.
+- There are no staged changes; no push or deploy was performed for AUD-004.
+- The AUD-004 worktree changes are limited to the three modified files listed above.
+- `PROJECT_AUDIT_TRACKER.md` already contains earlier AUD-002/AUD-003 documentation changes; it is not part of the AUD-004 implementation diff.
+- The AUD-004 documentation update changes only `PROJECT_HANDOFF.md` and `PROJECT_AUDIT_TRACKER.md`.
 
-The current tracked source/config diff before this handoff update is limited to the seven modified files listed above. The six untracked implementation/test/tracker paths are listed above. No files other than `PROJECT_HANDOFF.md` are changed by this handoff update.
-
-The current uncommitted files are:
+The current uncommitted AUD-004 files are:
 
 | File | Role | Scope |
 |---|---|---|
-| `backend/src/app.ts` | Backend lifecycle | Starts and stops the durable inbound processor alongside existing WhatsApp delivery lifecycle |
-| `backend/src/prisma/schema.prisma` | Prisma model | Extends `ProcessedWhatsappMessage` for durable inbox state, normalized event, attempts, lease, retry time, and error |
-| `backend/src/routes/whatsapp.ts` | Meta/Evolution webhooks | Persists actionable inbound events before acknowledgement; validates actionable identifiers |
-| `backend/src/services/conversationService.ts` | Conversation processing | Processes an already-recorded text event transactionally without adding a second deduplication marker |
-| `backend/src/db/repositories/whatsappInboundMessageRepository.ts` | New inbox repository | Enqueues, claims, fences, and schedules durable inbound records |
-| `backend/src/services/whatsappInboundProcessingService.ts` | New inbox worker | Processes pending/reclaimable events and applies retries/terminal failure handling |
-| `backend/src/prisma/migrations/20261007233000_add_durable_whatsapp_inbox/migration.sql` | New additive migration | Adds durable inbox columns/indexes; existing rows default to completed |
-| `backend/test/whatsapp.test.ts` | Meta webhook tests | Durable persistence, invalid identifiers, and webhook behavior |
-| `backend/test/evolution.test.ts` | Evolution webhook tests | Durable persistence and Evolution webhook behavior |
-| `backend/test/whatsappInboundProcessing.test.ts` | New inbox tests | Claim/retry/recovery/fencing and processing behavior |
-| `backend/test/appLifecycle.test.ts` | New lifecycle test | Verifies inbound processor startup, provider/logger wiring, and shutdown order |
-| `docker-compose.prod.yml` | Production Evolution service configuration | Disables the global webhook; instance-specific `genio-brain` webhook is unchanged |
-| `PROJECT_AUDIT_TRACKER.md` | Audit tracker | Records AUD-001 as FIXED, not VERIFIED |
+| `backend/src/routes/admin.ts` | Admin Follow-up API | Maps rejected terminal transitions to HTTP 409 `{ error: ... }`; retains 404 and successful `{ followUp }` responses |
+| `backend/src/services/adminFollowUpService.ts` | Follow-up service | Allows transitions only from PENDING, uses a conditional update, and records activity transactionally only after a successful transition |
+| `backend/test/admin.test.ts` | Admin API integration tests | Covers allowed/rejected/missing transitions and concurrent completion/cancellation with one winner and one transition activity |
 
-Do not discard these changes without reviewing them. Do not modify unrelated user work. No commit or push has been made.
+Do not discard these changes without reviewing them. Do not modify unrelated user work.
 
 ## 3. Recent committed history
 
@@ -699,6 +677,21 @@ Evolution controlled production verification:
 
 Meta production/live verification has not been performed. No live Meta test was sent during this work; it is intentionally deferred. Do not treat the test synchronization issue below as evidence that the Meta provider itself is broken.
 
+AUD-004 Follow-up terminal-state protection:
+
+| Validation | Result |
+|---|---|
+| Admin API suite | Passed 23/23 against the isolated `whatsapp_agent_test` database |
+| State transitions | `PENDING → COMPLETED` and `PENDING → CANCELLED` succeed; all terminal-state transitions and terminal-to-`PENDING` service calls reject |
+| Missing Follow-ups and API responses | Missing records preserve service `null`/API HTTP 404; invalid transitions return HTTP 409; successful `{ followUp }` responses remain compatible |
+| Activity | Successful transitions create the matching activity; rejected transitions create none |
+| Concurrent completion/cancellation | Regression passed: exactly one HTTP 200, one HTTP 409, one final terminal state, and one transition activity |
+| Backend TypeScript build | Passed |
+| Prisma validation | Passed; no schema or migration change was needed |
+| Manual Docker/admin UI verification | Passed for both valid transitions, terminal-state protection, and activity/history |
+| Final scope audit | Passed; only `backend/src/routes/admin.ts`, `backend/src/services/adminFollowUpService.ts`, and `backend/test/admin.test.ts` are part of AUD-004 |
+| `git diff --check` | Passed |
+
 ## 15. Current test blocker
 
 The full backend suite was not run for the AUD-001 implementation because its harness resets the database. Focused durable-inbox and lifecycle tests passed, as did backend build, Prisma validation, and `git diff --check`.
@@ -727,12 +720,10 @@ The remaining failure is associated with asynchronous lifecycle/test synchroniza
 
 ## 16. Immediate next work
 
-1. Review the current AUD-001 and Evolution Compose diffs, then commit and push only after receiving explicit authorization. The Evolution integration has passed the controlled production test described above; Meta live verification remains deferred.
-2. After the current work is committed and pushed, continue with **AUD-002 — Dashboard aggregates**. It was inspected read-only and is classified **NEEDS-FIX**. Do not implement it before the current work is committed/pushed.
-3. AUD-002 confirmed issues:
-   - Pipeline/status totals are calculated from a maximum 100-row Lead page, while Total Leads uses an uncapped backend aggregate.
-   - Dashboard date-range controls do not affect API requests or aggregate results.
-4. Do not commit, push, or begin AUD-002 implementation without the applicable authorization.
+1. Review the three uncommitted AUD-004 files and commit/push only with explicit authorization. AUD-004 validation and manual Docker/admin UI verification are recorded above; no AUD-004 commit exists yet.
+2. AUD-001 and AUD-002 are VERIFIED, and AUD-003 is VERIFIED and committed as `5928f5e`. Keep their implementation/documentation separate from AUD-004 changes.
+3. AUD-005 is the next open tracker item; wait for the user's direction before starting another audit.
+4. Do not commit, push, or deploy without applicable authorization.
 
 AUD-001 verification commands/results:
 
@@ -859,11 +850,10 @@ Do not add:
 
 ## 21. Commit/push/deploy policy
 
-Current source, migration, test, and Compose changes remain uncommitted and unpushed until:
+The three AUD-004 backend files remain uncommitted and unpushed until:
 
 1. the exact diff is reviewed;
-2. any required follow-up to the Meta-active Evolution test synchronization issue is decided;
-3. explicit authorization is given to commit and push.
+2. explicit authorization is given to commit or push.
 
 The full backend suite was intentionally not run for AUD-001 due to its database-reset behavior; do not state that it passed. The Evolution integration verification refers only to the controlled production test and does not complete Meta live verification.
 
@@ -880,20 +870,26 @@ Never deploy unreviewed or uncommitted source. Deploy only the exact reviewed co
 ```text
 [ ] Read this file completely.
 [ ] Run git status --short.
-[ ] Review the uncommitted AUD-001 implementation, additive migration, focused tests, and Evolution Compose change.
-[ ] Preserve the verified Evolution instance webhook configuration; do not expose secrets.
-[ ] Keep Meta live verification deferred; assess the Meta-active Evolution test synchronization issue separately.
-[ ] Do not commit or push without authorization.
-[ ] After the current work is committed/pushed, begin the read-only/authorized AUD-002 workflow; do not implement AUD-002 early.
+[ ] Review the three uncommitted AUD-004 files; do not alter AUD-001/AUD-002/AUD-003.
+[ ] Preserve the verified Follow-up transition invariant and regression coverage.
+[ ] Do not commit, push, or deploy without authorization.
+[ ] Await direction before beginning AUD-005.
 ```
 
 ## 23. Bottom line
 
-The repository is a deterministic WhatsApp IP enquiry agent with Meta and Evolution support. AUD-001 durable inbound processing is implemented; its migration was deployed and migration status verified up to date. Focused inbound and lifecycle tests, backend build, Prisma validation, and `git diff --check` passed. The full backend suite was intentionally not run because it resets the database.
+The repository is a deterministic WhatsApp IP enquiry agent with Meta and Evolution support. AUD-001 and AUD-002 are recorded VERIFIED; AUD-003 pipeline status filtering is VERIFIED and committed as `5928f5e`. AUD-004 terminal-state protection is VERIFIED, with the focused Admin API suite passing 23/23, backend build and Prisma validation passing, concurrent-transition coverage passing, and manual Docker/admin UI verification passing. AUD-004 remains uncommitted in exactly three backend files.
 
-The Evolution webhook authentication/integration passed a controlled production verification after disabling the global webhook; this does not verify the Meta live path. A separate Meta-active Evolution test synchronization issue remains pending and is not evidence of a broken Meta provider. AUD-002 is the next audit item after the current work is committed/pushed; its status is NEEDS-FIX for capped pipeline totals and ineffective date-range controls. Current work remains uncommitted and unpushed.
+The Evolution webhook authentication/integration passed a controlled production verification after disabling the global webhook; this does not verify the Meta live path. A separate Meta-active Evolution test synchronization issue remains pending and is not evidence of a broken Meta provider. Broader production/VPS/AWS/TLS/backup state remains UNKNOWN except for the explicitly recorded narrow verifications. AUD-005 is the next open audit item; current AUD-004 changes remain uncommitted and unpushed.
 
 ## 24. Change log
+
+### 2026-10-08 15:49 (+05:30)
+
+- Recorded AUD-004 as VERIFIED in `PROJECT_AUDIT_TRACKER.md` with the terminal-state implementation, 23/23 Admin API results, concurrency regression, build, Prisma validation, manual Docker/admin UI verification, and final scope audit.
+- Updated the current position, Git state, validation, immediate next work, resume checklist, and bottom line in this handoff. HEAD remains `5928f5e`; AUD-004 remains uncommitted in the three backend files listed in section 2.
+- Preserved the existing AUD-001, AUD-002, and AUD-003 tracker entries and historical handoff records. No production code, tests, schema, migration, Docker, frontend, provider, or configuration files were changed by this documentation update.
+- No commit or push was performed.
 
 ### 2026-10-08 10:09 (+05:30)
 

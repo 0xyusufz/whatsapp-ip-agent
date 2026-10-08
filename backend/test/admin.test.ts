@@ -4,6 +4,10 @@ import assert from 'node:assert';
 import { buildApp } from '../src/app';
 import prisma from '../src/db/prisma';
 import { env } from '../src/config/env';
+import {
+  adminFollowUpService,
+  FollowUpStatusConflictError
+} from '../src/services/adminFollowUpService';
 
 test.describe('Admin API', () => {
   let app: any;
@@ -801,6 +805,8 @@ test.describe('Admin API', () => {
     assert.strictEqual(unauthenticatedCancel.statusCode, 401);
 
     const missingFollowUpId = '00000000-0000-4000-8000-000000000000';
+    assert.strictEqual(await adminFollowUpService.setStatus(missingFollowUpId, 'COMPLETED'), null);
+    assert.strictEqual(await adminFollowUpService.setStatus(missingFollowUpId, 'PENDING'), null);
     for (const id of ['not-a-uuid', missingFollowUpId]) {
       const missingUpdate = await app.inject({
         method: 'PATCH',
@@ -885,6 +891,33 @@ test.describe('Admin API', () => {
     assert.strictEqual(cancelled.statusCode, 200);
     assert.strictEqual(JSON.parse(cancelled.payload).followUp.status, 'CANCELLED');
 
+    const completedToCancelled = await app.inject({
+      method: 'POST',
+      url: `/admin/follow-ups/${upcomingFollowUp.id}/cancel`,
+      headers: { cookie: validCookie }
+    });
+    assert.strictEqual(completedToCancelled.statusCode, 409);
+    assert.deepStrictEqual(JSON.parse(completedToCancelled.payload), {
+      error: 'Follow-up status transition is not allowed'
+    });
+
+    const cancelledToCompleted = await app.inject({
+      method: 'POST',
+      url: `/admin/follow-ups/${overdueFollowUp.id}/complete`,
+      headers: { cookie: validCookie }
+    });
+    assert.strictEqual(cancelledToCompleted.statusCode, 409);
+    assert.deepStrictEqual(JSON.parse(cancelledToCompleted.payload), {
+      error: 'Follow-up status transition is not allowed'
+    });
+
+    for (const id of [upcomingFollowUp.id, overdueFollowUp.id]) {
+      await assert.rejects(
+        adminFollowUpService.setStatus(id, 'PENDING'),
+        (error: unknown) => error instanceof FollowUpStatusConflictError
+      );
+    }
+
     const completedList = await app.inject({
       method: 'GET',
       url: '/admin/follow-ups?filter=completed',
@@ -905,6 +938,58 @@ test.describe('Admin API', () => {
       'FOLLOW_UP_COMPLETED',
       'FOLLOW_UP_CANCELLED'
     ]);
+  });
+
+  test('8a. Concurrent Follow-up terminal transitions allow one winner and create one activity', async () => {
+    const lead = await prisma.lead.findFirstOrThrow();
+    const validCookie = await getAuthenticatedCookie();
+    const created = await app.inject({
+      method: 'POST',
+      url: '/admin/follow-ups',
+      headers: { cookie: validCookie },
+      payload: {
+        leadId: lead.id,
+        scheduledAt: new Date(Date.now() + 60_000).toISOString(),
+        note: 'Concurrent transition test'
+      }
+    });
+    assert.strictEqual(created.statusCode, 201);
+    const followUpId = JSON.parse(created.payload).followUp.id;
+    const transitionActivityTypes = ['FOLLOW_UP_COMPLETED', 'FOLLOW_UP_CANCELLED'] as const;
+    const activityCountBefore = await prisma.activity.count({
+      where: { leadId: lead.id, type: { in: transitionActivityTypes } }
+    });
+
+    const [completed, cancelled] = await Promise.all([
+      app.inject({
+        method: 'POST',
+        url: `/admin/follow-ups/${followUpId}/complete`,
+        headers: { cookie: validCookie }
+      }),
+      app.inject({
+        method: 'POST',
+        url: `/admin/follow-ups/${followUpId}/cancel`,
+        headers: { cookie: validCookie }
+      })
+    ]);
+    assert.deepStrictEqual([completed.statusCode, cancelled.statusCode].sort(), [200, 409]);
+
+    const finalFollowUp = await prisma.followUp.findUniqueOrThrow({ where: { id: followUpId } });
+    assert.ok(finalFollowUp.status === 'COMPLETED' || finalFollowUp.status === 'CANCELLED');
+    const transitionActivities = await prisma.activity.findMany({
+      where: { leadId: lead.id, type: { in: transitionActivityTypes } }
+    });
+    assert.strictEqual(transitionActivities.length, activityCountBefore + 1);
+    assert.strictEqual(
+      transitionActivities[0].type,
+      finalFollowUp.status === 'COMPLETED' ? 'FOLLOW_UP_COMPLETED' : 'FOLLOW_UP_CANCELLED'
+    );
+    assert.strictEqual(
+      await prisma.activity.count({
+        where: { leadId: lead.id, type: { in: transitionActivityTypes } }
+      }),
+      activityCountBefore + 1
+    );
   });
 
   test('9. Internal notes are protected, persistent, editable, deletable, and audited', async () => {
