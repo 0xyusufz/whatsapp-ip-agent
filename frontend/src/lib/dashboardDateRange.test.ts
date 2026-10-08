@@ -4,17 +4,41 @@ import {
   dashboardRangeHref,
   dashboardNavigationHref,
   formatBusinessDateTime,
+  getCustomDateBounds,
   getBusinessDayBounds,
   getDashboardDateBounds,
   isSameBusinessDay,
   parseDashboardRange,
-  resolveDateBounds
+  resolveDateBounds,
+  serializeCustomDateRange,
+  validateCustomDateRange
 } from './dashboardDateRange';
 
 test('parses supported ranges and falls back to current month for invalid values', () => {
   assert.strictEqual(parseDashboardRange('last_7_days'), 'last_7_days');
+  assert.strictEqual(parseDashboardRange('custom'), 'custom');
   assert.strictEqual(parseDashboardRange('invalid'), 'current_month');
   assert.strictEqual(parseDashboardRange(null), 'current_month');
+});
+
+test('custom date range validates, serializes without duplicates, and uses inclusive business dates', () => {
+  assert.strictEqual(validateCustomDateRange('2026-08-01', '2026-08-10'), undefined);
+  assert.match(validateCustomDateRange('', '2026-08-10') ?? '', /both/);
+  assert.match(validateCustomDateRange('2026-08-11', '2026-08-10') ?? '', /on or before/);
+  assert.match(validateCustomDateRange('2026-02-30', '2026-03-01') ?? '', /valid dates/);
+  assert.deepStrictEqual([...serializeCustomDateRange('2026-08-01', '2026-08-10')], [
+    ['range', 'custom'],
+    ['dateFrom', '2026-08-01'],
+    ['dateTo', '2026-08-10']
+  ]);
+  assert.deepStrictEqual(getCustomDateBounds('2026-08-01', '2026-08-10'), {
+    dateFrom: '2026-07-31T18:30:00.000Z',
+    dateTo: '2026-08-10T18:30:00.000Z'
+  });
+  assert.deepStrictEqual(
+    resolveDateBounds('custom', null, null, new Date('2026-10-08T05:00:00.000Z'), '2026-08-01', '2026-08-10'),
+    getCustomDateBounds('2026-08-01', '2026-08-10')
+  );
 });
 
 test('current month bounds use the Asia/Kolkata calendar month', () => {
@@ -217,4 +241,36 @@ test('dashboard KPI, service, and status links are fresh and carry only intended
     const status = new URL(dashboardRangeHref('/dashboard/leads', range, { status: 'QUALIFIED' }), 'https://example.test');
     assert.deepStrictEqual([...status.searchParams], [['range', range], ['status', 'QUALIFIED']]);
   }
+});
+
+test('custom Dashboard range links preserve dates for every CRM destination without stale filters', () => {
+  for (const path of ['/dashboard/leads', '/dashboard/conversations', '/dashboard/follow-ups']) {
+    const link = new URL(dashboardRangeHref(path, 'custom', {
+      customDateFrom: '2026-08-01',
+      customDateTo: '2026-08-10'
+    }), 'https://example.test');
+    assert.deepStrictEqual([...link.searchParams], [
+      ['range', 'custom'],
+      ['customDateFrom', '2026-08-01'],
+      ['customDateTo', '2026-08-10']
+    ]);
+    assert.strictEqual(link.searchParams.getAll('range').length, 1);
+    assert.strictEqual(link.searchParams.has('status'), false);
+    assert.strictEqual(link.searchParams.has('flowType'), false);
+    assert.strictEqual(link.searchParams.has('search'), false);
+    assert.strictEqual(link.searchParams.has('dateFrom'), false);
+    assert.strictEqual(link.searchParams.has('dateTo'), false);
+  }
+
+  const dashboardBack = dashboardNavigationHref(
+    '/dashboard',
+    'custom',
+    '/dashboard/leads',
+    'range=custom&customDateFrom=2026-08-01&customDateTo=2026-08-10&dateFrom=2026-09-01&dateTo=2026-09-30'
+  );
+  const dashboardParams = new URL(dashboardBack, 'https://example.test').searchParams;
+  assert.strictEqual(dashboardParams.get('dateFrom'), '2026-08-01');
+  assert.strictEqual(dashboardParams.get('dateTo'), '2026-08-10');
+  assert.strictEqual(dashboardParams.get('customDateFrom'), null);
+  assert.strictEqual(dashboardParams.get('customDateTo'), null);
 });

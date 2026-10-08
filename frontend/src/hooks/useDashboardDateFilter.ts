@@ -8,7 +8,9 @@ import {
   dateBoundsToInputs,
   dateInputBounds,
   parseDashboardRange,
-  resolveDateBounds
+  resolveDateBounds,
+  serializeCustomDateRange,
+  validateCustomDateRange
 } from '@/lib/dashboardDateRange';
 
 export function useDashboardDateFilter() {
@@ -20,12 +22,19 @@ export function useDashboardDateFilter() {
   const range = parseDashboardRange(params.get('range'));
   const dateFrom = params.get('dateFrom');
   const dateTo = params.get('dateTo');
+  const customDateFrom = params.get('customDateFrom');
+  const customDateTo = params.get('customDateTo');
 
   const bounds = useMemo(() => {
     const now = new Date();
-    return resolveDateBounds(range, dateFrom, dateTo, now);
-  }, [range, dateFrom, dateTo]);
-  const inputs = useMemo(() => dateBoundsToInputs(bounds), [bounds]);
+    return resolveDateBounds(range, dateFrom, dateTo, now, customDateFrom, customDateTo);
+  }, [range, dateFrom, dateTo, customDateFrom, customDateTo]);
+  const inputs = useMemo(() => {
+    if (range === 'custom' && dateFrom === null && dateTo === null && customDateFrom && customDateTo) {
+      return { dateFrom: customDateFrom, dateTo: customDateTo };
+    }
+    return dateBoundsToInputs(bounds);
+  }, [bounds, customDateFrom, customDateTo, dateFrom, dateTo, range]);
   const hasOverride = dateFrom !== null || dateTo !== null;
 
   const updateQuery = useCallback((next: URLSearchParams) => {
@@ -79,8 +88,29 @@ export function useDashboardDateFilter() {
   const setRange = useCallback((nextRange: DashboardRange) => {
     const next = new URLSearchParams(query);
     next.set('range', nextRange);
+    if (pathname === '/dashboard') {
+      next.delete('dateFrom');
+      next.delete('dateTo');
+      next.delete('customDateFrom');
+      next.delete('customDateTo');
+    }
     updateQuery(next);
-  }, [query, updateQuery]);
+  }, [pathname, query, updateQuery]);
+
+  const setCustomRange = useCallback((nextDateFrom: string, nextDateTo: string) => {
+    const validationError = validateCustomDateRange(nextDateFrom, nextDateTo);
+    if (validationError) return validationError;
+    const next = new URLSearchParams(query);
+    for (const [key, value] of serializeCustomDateRange(nextDateFrom, nextDateTo)) {
+      next.set(key, value);
+    }
+    if (pathname === '/dashboard') {
+      next.delete('customDateFrom');
+      next.delete('customDateTo');
+    }
+    updateQuery(next);
+    return undefined;
+  }, [pathname, query, updateQuery]);
 
   const navigationHref = useCallback((path: string, extra?: Record<string, string>) => (
     dashboardNavigationHref(path, range, pathname, query, extra)
@@ -88,11 +118,16 @@ export function useDashboardDateFilter() {
 
   return {
     range,
+    customDates: {
+      dateFrom: pathname === '/dashboard' ? dateFrom ?? '' : customDateFrom ?? '',
+      dateTo: pathname === '/dashboard' ? dateTo ?? '' : customDateTo ?? ''
+    },
     bounds,
     inputs,
     hasOverride,
     setDate,
     setRange,
+    setCustomRange,
     clearOverride,
     navigationHref
   };

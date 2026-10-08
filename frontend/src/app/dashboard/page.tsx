@@ -2,10 +2,11 @@
 
 import { Suspense, useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import { fetchApi } from '@/lib/api';
 import { FollowUp, IncompleteConversation, Lead, LeadStats, LeadStatus } from '@/types';
 import { formatWhatsAppDisplayIdentity, formatStepDisplay } from '@/lib/formatters';
-import { DASHBOARD_RANGES, dashboardRangeHref, getBusinessDayBounds, getDashboardDateBounds } from '@/lib/dashboardDateRange';
+import { DASHBOARD_RANGES, dashboardRangeHref, getBusinessDayBounds, getCustomDateBounds, getDashboardDateBounds, validateCustomDateRange } from '@/lib/dashboardDateRange';
 import { useDashboardDateFilter } from '@/hooks/useDashboardDateFilter';
 
 function formatDate(value: string) {
@@ -30,7 +31,8 @@ function getLeadInitials(name?: string, org?: string): string {
 }
 
 function DashboardContent() {
-  const { range: timeRange, setRange, navigationHref } = useDashboardDateFilter();
+  const { range: timeRange, customDates, setRange, setCustomRange, navigationHref } = useDashboardDateFilter();
+  const searchParams = useSearchParams();
   const [stats, setStats] = useState<LeadStats | null>(null);
   const [leads, setLeads] = useState<Lead[]>([]);
   const [incomplete, setIncomplete] = useState<IncompleteConversation[]>([]);
@@ -40,13 +42,23 @@ function DashboardContent() {
   const [loading, setLoading] = useState(true);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState('');
+  const [customOpen, setCustomOpen] = useState(false);
+  const [customFrom, setCustomFrom] = useState(customDates.dateFrom);
+  const [customTo, setCustomTo] = useState(customDates.dateTo);
+  const [customError, setCustomError] = useState('');
 
   const load = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
       const requestNow = new Date();
-      const bounds = getDashboardDateBounds(timeRange, requestNow);
+      const customFrom = searchParams.get('dateFrom') ?? '';
+      const customTo = searchParams.get('dateTo') ?? '';
+      const bounds = timeRange === 'custom'
+        ? validateCustomDateRange(customFrom, customTo)
+          ? getDashboardDateBounds('current_month', requestNow)
+          : getCustomDateBounds(customFrom, customTo)
+        : getDashboardDateBounds(timeRange, requestNow);
       const businessDay = getBusinessDayBounds(requestNow);
       const dateQueryParams = new URLSearchParams();
       if (bounds.dateFrom) dateQueryParams.set('dateFrom', bounds.dateFrom);
@@ -77,7 +89,7 @@ function DashboardContent() {
     } finally {
       setLoading(false);
     }
-  }, [timeRange]);
+  }, [searchParams, timeRange]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => { void load(); }, 0);
@@ -90,6 +102,26 @@ function DashboardContent() {
     { id: DASHBOARD_RANGES[2], label: 'Last 7 Days', shortLabel: '7D' },
     { id: DASHBOARD_RANGES[3], label: 'All Time', shortLabel: 'All' }
   ];
+  const dashboardHref = (path: string, extra?: Record<string, string>) => dashboardRangeHref(
+    path,
+    timeRange,
+    {
+      ...(timeRange === 'custom' ? {
+        customDateFrom: customDates.dateFrom,
+        customDateTo: customDates.dateTo
+      } : {}),
+      ...extra
+    }
+  );
+  const applyCustomRange = () => {
+    const validationError = setCustomRange(customFrom, customTo);
+    if (validationError) {
+      setCustomError(validationError);
+      return;
+    }
+    setCustomError('');
+    setCustomOpen(false);
+  };
 
   const statusCounts = stats?.byStatus ?? {};
   const pendingFollowUps = followUps.filter(item => item.status === 'PENDING');
@@ -103,6 +135,13 @@ function DashboardContent() {
     copyright: 'Copyright',
     notsure: 'General IP'
   };
+  const services = [
+    { flowType: 'patent', label: 'Patent', icon: 'M10 2v4m0 0a4 4 0 100 8m0-8a4 4 0 110 8m0 0v4m-6-6h12' },
+    { flowType: 'trademark', label: 'Trademark', icon: 'M4 4h12M10 4v12m-4 0h8' },
+    { flowType: 'design', label: 'Design Registration', icon: 'M4 4h12v12H4zM7 7h6v6H7z' },
+    { flowType: 'copyright', label: 'Copyright', icon: 'M15 5a6 6 0 100 10m-2-7a3 3 0 100 4' },
+    { flowType: 'notsure', label: 'Not Sure', icon: 'M7 7a3 3 0 116 1c0 2-3 2-3 5m0 3v.01' }
+  ];
 
   const statusIcons: Record<string, React.ReactNode> = {
     NEW: (
@@ -154,7 +193,7 @@ function DashboardContent() {
       value: stats?.totalLeads ?? 0,
       note: 'All completed enquiries',
       tone: 'blue',
-      href: dashboardRangeHref('/dashboard/leads', timeRange),
+      href: dashboardHref('/dashboard/leads'),
       icon: (
         <svg viewBox="0 0 20 20" fill="currentColor">
           <path d="M9 6a3 3 0 11-6 0 3 3 0 016 0zM17 6a3 3 0 11-6 0 3 3 0 016 0zM12.93 17c.046-.327.07-.66.07-1a6.97 6.97 0 00-1.5-4.33A5 5 0 0119 16v1h-6.07zM6 11a5 5 0 015 5v1H1v-1a5 5 0 015-5z" />
@@ -166,7 +205,7 @@ function DashboardContent() {
       value: incomplete.length,
       note: 'Needing attention',
       tone: 'amber',
-      href: dashboardRangeHref('/dashboard/conversations', timeRange),
+      href: dashboardHref('/dashboard/conversations'),
       icon: (
         <svg viewBox="0 0 20 20" fill="currentColor">
           <path fillRule="evenodd" d="M18 10c0 3.866-3.582 7-8 7a8.841 8.841 0 01-4.083-.98L2 17l1.338-3.123C2.493 12.767 2 11.434 2 10c0-3.866 3.582-7 8-7s8 3.134 8 7zM7 9H5v2h2V9zm8 0h-2v2h2V9zM9 9h2v2H9V9z" clipRule="evenodd" />
@@ -178,7 +217,7 @@ function DashboardContent() {
       value: todayFollowUps.length,
       note: 'Pending reminders scheduled today',
       tone: 'indigo',
-      href: dashboardRangeHref('/dashboard/follow-ups', timeRange, { filter: 'today' }),
+      href: dashboardHref('/dashboard/follow-ups', { filter: 'today' }),
       icon: (
         <svg viewBox="0 0 20 20" fill="currentColor">
           <path fillRule="evenodd" d="M6 2a1 1 0 00-1 1v1H4a2 2 0 00-2 2v10a2 2 0 002 2h12a2 2 0 002-2V6a2 2 0 00-2-2h-1V3a1 1 0 10-2 0v1H7V3a1 1 0 00-1-1zm0 5a1 1 0 000 2h8a1 1 0 100-2H6z" clipRule="evenodd" />
@@ -190,7 +229,7 @@ function DashboardContent() {
       value: overdueFollowUps.length,
       note: 'Overdue reminders',
       tone: 'rose',
-      href: dashboardRangeHref('/dashboard/follow-ups', timeRange, { filter: 'overdue' }),
+      href: dashboardHref('/dashboard/follow-ups', { filter: 'overdue' }),
       icon: (
         <svg viewBox="0 0 20 20" fill="currentColor">
           <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm1-12a1 1 0 10-2 0v4a1 1 0 00.293.707l2.828 2.829a1 1 0 101.415-1.415L11 9.586V6z" clipRule="evenodd" />
@@ -225,11 +264,41 @@ function DashboardContent() {
                 </button>
               );
             })}
+            <div className="custom-range-wrap">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={timeRange === 'custom'}
+                aria-expanded={customOpen}
+                className={`time-toggle-btn ${timeRange === 'custom' ? 'active' : ''}`}
+                onClick={() => {
+                  setCustomFrom(customDates.dateFrom);
+                  setCustomTo(customDates.dateTo);
+                  setCustomError('');
+                  setCustomOpen(open => !open);
+                }}
+              >
+                Custom
+              </button>
+              {customOpen && (
+                <div className="custom-range-popover" role="dialog" aria-label="Choose custom date range">
+                  <label>
+                    <span>From date</span>
+                    <input type="date" value={customFrom} onChange={event => setCustomFrom(event.target.value)} />
+                  </label>
+                  <label>
+                    <span>To date</span>
+                    <input type="date" value={customTo} onChange={event => setCustomTo(event.target.value)} />
+                  </label>
+                  {customError && <p className="custom-range-error" role="alert">{customError}</p>}
+                  <div className="custom-range-actions">
+                    <button type="button" className="button subtle" onClick={() => { setCustomOpen(false); setCustomError(''); }}>Cancel</button>
+                    <button type="button" className="button primary" onClick={applyCustomRange}>Apply</button>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
-          <Link href={navigationHref('/dashboard/leads')} className="button primary view-leads-btn">
-            <span>View all leads</span>
-            <span className="btn-arrow">→</span>
-          </Link>
         </div>
       </header>
 
@@ -264,23 +333,28 @@ function DashboardContent() {
             </div>
           </div>
           <div className="services-grid">
-            {[
-              { flowType: 'patent', label: 'Patent' },
-              { flowType: 'trademark', label: 'Trademark' },
-              { flowType: 'design', label: 'Design Registration' },
-              { flowType: 'copyright', label: 'Copyright' },
-              { flowType: 'notsure', label: 'Not Sure' }
-            ].map(service => (
+            {services.map(service => {
+              const count = stats?.byFlowType?.[service.flowType] ?? 0;
+              return (
               <Link
-                href={dashboardRangeHref('/dashboard/leads', timeRange, { flowType: service.flowType })}
+                href={dashboardHref('/dashboard/leads', { flowType: service.flowType })}
                 className="service-card"
                 key={service.flowType}
               >
-                <span>{service.label}</span>
-                <strong>{stats?.byFlowType?.[service.flowType] ?? 0}</strong>
-                <span className="service-card-arrow" aria-hidden="true">→</span>
+                <span className="service-card-top">
+                  <span className={`service-icon service-icon-${service.flowType}`} aria-hidden="true">
+                    <svg viewBox="0 0 20 20" fill="none">
+                      <path d={service.icon} stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                  </span>
+                  <span className="service-card-arrow" aria-hidden="true">→</span>
+                </span>
+                <span className="service-card-name">{service.label}</span>
+                <strong className="service-card-count">{count}</strong>
+                <span className="service-card-note">{count} {count === 1 ? 'enquiry' : 'enquiries'}</span>
               </Link>
-            ))}
+              );
+            })}
           </div>
         </section>
       ) : null}

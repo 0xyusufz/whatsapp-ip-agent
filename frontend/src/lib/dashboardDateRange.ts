@@ -2,7 +2,8 @@ export const DASHBOARD_RANGES = [
   'current_month',
   'last_30_days',
   'last_7_days',
-  'all_time'
+  'all_time',
+  'custom'
 ] as const;
 
 export type DashboardRange = typeof DASHBOARD_RANGES[number];
@@ -51,6 +52,25 @@ export function dashboardNavigationHref(
   const targetPage = crmPageForPath(targetPath);
   const params = new URLSearchParams({ range, ...extra });
 
+  if (range === 'custom' && currentPath === '/dashboard') {
+    const dateFrom = current.get('dateFrom');
+    const dateTo = current.get('dateTo');
+    if (dateFrom !== null) params.set('customDateFrom', dateFrom);
+    if (dateTo !== null) params.set('customDateTo', dateTo);
+  }
+  for (const key of ['customDateFrom', 'customDateTo'] as const) {
+    const value = current.get(key);
+    if (value !== null) params.set(key, value);
+  }
+  if (range === 'custom' && targetPath === '/dashboard') {
+    const dateFrom = current.get('customDateFrom');
+    const dateTo = current.get('customDateTo');
+    if (dateFrom !== null) params.set('dateFrom', dateFrom);
+    if (dateTo !== null) params.set('dateTo', dateTo);
+    params.delete('customDateFrom');
+    params.delete('customDateTo');
+  }
+
   for (const page of ['leads', 'conversations', 'follow-ups'] as const) {
     for (const bound of ['dateFrom', 'dateTo', 'dateOverride'] as const) {
       const key = scopedDateKey(page, bound);
@@ -97,6 +117,7 @@ export function dashboardNavigationHref(
 
 export function getDashboardDateBounds(range: DashboardRange, now: Date): DateBounds {
   if (range === 'all_time') return {};
+  if (range === 'custom') return {};
 
   let dateFrom: Date;
   if (range === 'current_month') {
@@ -114,6 +135,33 @@ export function getDashboardDateBounds(range: DashboardRange, now: Date): DateBo
   }
 
   return { dateFrom: dateFrom.toISOString(), dateTo: now.toISOString() };
+}
+
+export function validateCustomDateRange(dateFrom: string, dateTo: string): string | undefined {
+  const validDate = (value: string) => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const date = new Date(`${value}T00:00:00.000Z`);
+    return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+  };
+  if (!dateFrom || !dateTo) return 'Enter both a From date and a To date.';
+  if (!validDate(dateFrom) || !validDate(dateTo)) return 'Enter valid dates.';
+  if (dateFrom > dateTo) return 'From date must be on or before To date.';
+  return undefined;
+}
+
+export function serializeCustomDateRange(dateFrom: string, dateTo: string): URLSearchParams {
+  return new URLSearchParams({ range: 'custom', dateFrom, dateTo });
+}
+
+export function getCustomDateBounds(dateFrom: string, dateTo: string): DateBounds {
+  if (validateCustomDateRange(dateFrom, dateTo)) return {};
+  const businessOffset = 330 * 60 * 1000;
+  const from = new Date(`${dateFrom}T00:00:00.000Z`).getTime();
+  const to = new Date(`${dateTo}T00:00:00.000Z`).getTime() + 24 * 60 * 60 * 1000;
+  return {
+    dateFrom: new Date(from - businessOffset).toISOString(),
+    dateTo: new Date(to - businessOffset).toISOString()
+  };
 }
 
 export function getBusinessDayBounds(now: Date): DateBounds {
@@ -182,20 +230,34 @@ export function resolveDateBounds(
   range: DashboardRange,
   dateFrom: string | null,
   dateTo: string | null,
-  now: Date
+  now: Date,
+  customDateFrom?: string | null,
+  customDateTo?: string | null
 ): DateBounds {
-  if (dateFrom === null && dateTo === null) return getDashboardDateBounds(range, now);
+  const fallback = () => {
+    if (range === 'custom') {
+      if (customDateFrom && customDateTo && !validateCustomDateRange(customDateFrom, customDateTo)) {
+        return getCustomDateBounds(customDateFrom, customDateTo);
+      }
+      return getDashboardDateBounds('current_month', now);
+    }
+    return getDashboardDateBounds(range, now);
+  };
+
+  if (dateFrom === null && dateTo === null) {
+    return fallback();
+  }
 
   const parsedFrom = parseBound(dateFrom);
   const parsedTo = parseBound(dateTo);
-  if (parsedFrom === null || parsedTo === null) return getDashboardDateBounds(range, now);
+  if (parsedFrom === null || parsedTo === null) return fallback();
 
   const bounds = {
     ...(parsedFrom ? { dateFrom: parsedFrom } : {}),
     ...(parsedTo ? { dateTo: parsedTo } : {})
   };
   if (bounds.dateFrom && bounds.dateTo && bounds.dateFrom > bounds.dateTo) {
-    return getDashboardDateBounds(range, now);
+    return fallback();
   }
   return bounds;
 }
