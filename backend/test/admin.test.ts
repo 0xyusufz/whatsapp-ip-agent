@@ -509,7 +509,7 @@ test.describe('Admin API', () => {
     });
 
     const cookie = await getAuthenticatedCookie();
-    const [allTimeResponse, rangedResponse] = await Promise.all([
+    const [allTimeResponse, rangedResponse, rangedLeadsResponse] = await Promise.all([
       app.inject({
         method: 'GET',
         url: '/admin/stats',
@@ -519,17 +519,26 @@ test.describe('Admin API', () => {
         method: 'GET',
         url: `/admin/stats?dateFrom=${encodeURIComponent(new Date(now - 2 * 24 * 60 * 60 * 1000).toISOString())}&dateTo=${encodeURIComponent(new Date(now - 24 * 60 * 60 * 1000).toISOString())}`,
         headers: { cookie }
+      }),
+      app.inject({
+        method: 'GET',
+        url: `/admin/leads?page=1&limit=5&dateFrom=${encodeURIComponent(new Date(now - 2 * 24 * 60 * 60 * 1000).toISOString())}&dateTo=${encodeURIComponent(new Date(now - 24 * 60 * 60 * 1000).toISOString())}`,
+        headers: { cookie }
       })
     ]);
 
     assert.strictEqual(allTimeResponse.statusCode, 200);
     assert.strictEqual(rangedResponse.statusCode, 200);
+    assert.strictEqual(rangedLeadsResponse.statusCode, 200);
     const allTime = JSON.parse(allTimeResponse.payload);
     const ranged = JSON.parse(rangedResponse.payload);
+    const rangedLeads = JSON.parse(rangedLeadsResponse.payload);
     assert.strictEqual(allTime.totalLeads, 4);
     assert.strictEqual(ranged.totalLeads, 1);
     assert.deepStrictEqual(ranged.byStatus, { CONTACTED: 1 });
     assert.deepStrictEqual(ranged.byFlowType, { trademark: 1 });
+    assert.strictEqual(rangedLeads.pagination.total, 1);
+    assert.strictEqual(rangedLeads.leads[0].email, 'in-range@test.com');
   });
 
   test('6f. GET /admin/stats rejects invalid and reversed date bounds', async () => {
@@ -550,6 +559,102 @@ test.describe('Admin API', () => {
         headers: { cookie }
       });
       assert.strictEqual(response.statusCode, 400, url);
+    }
+  });
+
+  test('6g. GET /admin/conversations filters incomplete conversations by updatedAt and leaves omitted bounds unfiltered', async () => {
+    const dateFrom = new Date('2026-10-05T00:00:00.000Z');
+    const dateTo = new Date('2026-10-07T00:00:00.000Z');
+    const records = [
+      { externalUserId: 'updated-at-from', updatedAt: dateFrom },
+      { externalUserId: 'updated-in-range', updatedAt: new Date('2026-10-06T12:00:00.000Z') },
+      { externalUserId: 'updated-before', updatedAt: new Date('2026-10-04T23:59:59.999Z') },
+      { externalUserId: 'updated-at-to', updatedAt: dateTo }
+    ];
+    for (const record of records) {
+      await prisma.conversation.create({
+        data: {
+          channel: 'test',
+          externalUserId: record.externalUserId,
+          isCompleted: false,
+          data: {},
+          createdAt: new Date('2026-01-01T00:00:00.000Z'),
+          updatedAt: record.updatedAt
+        }
+      });
+    }
+
+    const cookie = await getAuthenticatedCookie();
+    const [allTimeResponse, rangedResponse] = await Promise.all([
+      app.inject({ method: 'GET', url: '/admin/conversations', headers: { cookie } }),
+      app.inject({
+        method: 'GET',
+        url: `/admin/conversations?dateFrom=${encodeURIComponent(dateFrom.toISOString())}&dateTo=${encodeURIComponent(dateTo.toISOString())}`,
+        headers: { cookie }
+      })
+    ]);
+    assert.strictEqual(allTimeResponse.statusCode, 200);
+    assert.strictEqual(rangedResponse.statusCode, 200);
+    const allTime = JSON.parse(allTimeResponse.payload).conversations;
+    const ranged = JSON.parse(rangedResponse.payload).conversations;
+    assert.strictEqual(allTime.length, 4);
+    assert.deepStrictEqual(
+      ranged.map((conversation: { externalUserId: string }) => conversation.externalUserId).sort(),
+      ['updated-at-from', 'updated-in-range']
+    );
+  });
+
+  test('6h. GET /admin/follow-ups filters by scheduledAt and leaves omitted bounds unfiltered', async () => {
+    const lead = await prisma.lead.findFirstOrThrow();
+    const dateFrom = new Date('2026-10-05T00:00:00.000Z');
+    const dateTo = new Date('2026-10-07T00:00:00.000Z');
+    const records = [
+      { note: 'scheduled at lower boundary', scheduledAt: dateFrom },
+      { note: 'scheduled in range', scheduledAt: new Date('2026-10-06T12:00:00.000Z') },
+      { note: 'scheduled before range', scheduledAt: new Date('2026-10-04T23:59:59.999Z') },
+      { note: 'scheduled at upper boundary', scheduledAt: dateTo }
+    ];
+    await prisma.followUp.createMany({
+      data: records.map(record => ({ ...record, leadId: lead.id }))
+    });
+
+    const cookie = await getAuthenticatedCookie();
+    const [allTimeResponse, rangedResponse] = await Promise.all([
+      app.inject({ method: 'GET', url: '/admin/follow-ups', headers: { cookie } }),
+      app.inject({
+        method: 'GET',
+        url: `/admin/follow-ups?dateFrom=${encodeURIComponent(dateFrom.toISOString())}&dateTo=${encodeURIComponent(dateTo.toISOString())}`,
+        headers: { cookie }
+      })
+    ]);
+    assert.strictEqual(allTimeResponse.statusCode, 200);
+    assert.strictEqual(rangedResponse.statusCode, 200);
+    const allTime = JSON.parse(allTimeResponse.payload).followUps;
+    const ranged = JSON.parse(rangedResponse.payload).followUps;
+    assert.strictEqual(allTime.length, 4);
+    assert.deepStrictEqual(
+      ranged.map((followUp: { note: string }) => followUp.note).sort(),
+      ['scheduled at lower boundary', 'scheduled in range']
+    );
+  });
+
+  test('6i. GET /admin/conversations and /admin/follow-ups reject invalid and reversed date bounds', async () => {
+    const cookie = await getAuthenticatedCookie();
+    const invalidDateQueries = [
+      'dateFrom=invalid',
+      'dateTo=invalid',
+      'dateFrom=2026-10-08T00%3A00%3A00.000Z&dateTo=2026-10-07T00%3A00%3A00.000Z'
+    ];
+
+    for (const path of ['/admin/conversations', '/admin/follow-ups']) {
+      for (const query of invalidDateQueries) {
+        const response = await app.inject({
+          method: 'GET',
+          url: `${path}?${query}`,
+          headers: { cookie }
+        });
+        assert.strictEqual(response.statusCode, 400, `${path}?${query}`);
+      }
     }
   });
 

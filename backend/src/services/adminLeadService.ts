@@ -33,9 +33,21 @@ const readableStatus = (status: AdminLeadStatus) =>
   status.toLowerCase().replace(/(^|_)(\w)/g, (_, separator, character) => `${separator ? ' ' : ''}${character.toUpperCase()}`);
 
 export class AdminLeadService {
-  async getIncompleteConversations() {
+  async getIncompleteConversations(filter: Pick<LeadFilter, 'dateFrom' | 'dateTo'> = {}) {
+    const where: {
+      isCompleted: false;
+      updatedAt?: { gte?: Date; lt?: Date };
+    } = { isCompleted: false };
+
+    if (filter.dateFrom || filter.dateTo) {
+      where.updatedAt = {
+        ...(filter.dateFrom ? { gte: new Date(filter.dateFrom) } : {}),
+        ...(filter.dateTo ? { lt: new Date(filter.dateTo) } : {})
+      };
+    }
+
     return prisma.conversation.findMany({
-      where: { isCompleted: false },
+      where,
       orderBy: { updatedAt: 'desc' },
       select: {
         id: true,

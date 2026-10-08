@@ -27,7 +27,7 @@ function getLeadInitials(name?: string, org?: string): string {
   return 'IP';
 }
 
-function getStatsDateParams(range: string, now = new Date()): string {
+function getStatsDateParams(range: string, now: Date): string {
   if (range === 'all_time') return '';
 
   let dateFrom: Date;
@@ -58,7 +58,7 @@ export default function Dashboard() {
   const [leads, setLeads] = useState<Lead[]>([]);
   const [incomplete, setIncomplete] = useState<IncompleteConversation[]>([]);
   const [followUps, setFollowUps] = useState<FollowUp[]>([]);
-  const [now] = useState(() => Date.now());
+  const [now, setNow] = useState(() => Date.now());
   const [loading, setLoading] = useState(true);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState('');
@@ -67,11 +67,15 @@ export default function Dashboard() {
     setLoading(true);
     setError('');
     try {
+      const requestNow = new Date();
+      const dateParams = getStatsDateParams(timeRange, requestNow);
+      const sharedDateQuery = dateParams ? `&${dateParams.slice(1)}` : '';
+      setNow(requestNow.getTime());
       const [statsData, leadsData, conversationsData, followUpsData] = await Promise.all([
-        fetchApi(`/admin/stats${getStatsDateParams(timeRange)}`),
-        fetchApi('/admin/leads?page=1&limit=5'),
-        fetchApi('/admin/conversations'),
-        fetchApi('/admin/follow-ups')
+        fetchApi(`/admin/stats${dateParams}`),
+        fetchApi(`/admin/leads?page=1&limit=5${sharedDateQuery}`),
+        fetchApi(`/admin/conversations${dateParams}`),
+        fetchApi(`/admin/follow-ups${dateParams}`)
       ]);
       setStats(statsData);
       setLeads(leadsData.leads || []);

@@ -14,7 +14,7 @@ const adminRoutes: FastifyPluginAsync = async (server: FastifyInstance) => {
   const failedLoginAttempts = new Map<string, number[]>();
   const loginAttemptLimit = 5;
   const loginAttemptWindowMs = 15 * 60 * 1000;
-  const parseStatsDate = (value: unknown): Date | undefined | null => {
+  const parseDate = (value: unknown): Date | undefined | null => {
     if (value === undefined) return undefined;
     if (typeof value !== 'string' || !value.trim()) return null;
 
@@ -24,6 +24,16 @@ const adminRoutes: FastifyPluginAsync = async (server: FastifyInstance) => {
       return null;
     }
     return date;
+  };
+  const parseDateRange = (query: { dateFrom?: unknown; dateTo?: unknown }) => {
+    const dateFrom = parseDate(query.dateFrom);
+    const dateTo = parseDate(query.dateTo);
+    if (dateFrom === null) return { error: 'dateFrom must be a valid date' };
+    if (dateTo === null) return { error: 'dateTo must be a valid date' };
+    if (dateFrom && dateTo && dateFrom > dateTo) {
+      return { error: 'dateFrom must be before or equal to dateTo' };
+    }
+    return { dateFrom, dateTo };
   };
 
   const loginKey = (request: FastifyRequest) => {
@@ -114,9 +124,15 @@ const adminRoutes: FastifyPluginAsync = async (server: FastifyInstance) => {
       return result;
     });
 
-    protectedServer.get('/admin/conversations', async () => {
+    protectedServer.get('/admin/conversations', async (request, reply) => {
+      const dates = parseDateRange(request.query as { dateFrom?: unknown; dateTo?: unknown });
+      if ('error' in dates) return reply.status(400).send({ error: dates.error });
+
       return {
-        conversations: await adminLeadService.getIncompleteConversations()
+        conversations: await adminLeadService.getIncompleteConversations({
+          dateFrom: dates.dateFrom?.toISOString(),
+          dateTo: dates.dateTo?.toISOString()
+        })
       };
     });
 
@@ -244,13 +260,27 @@ const adminRoutes: FastifyPluginAsync = async (server: FastifyInstance) => {
           additionalProperties: false,
           properties: {
             filter: { type: 'string', enum: ['upcoming', 'overdue', 'completed'] },
-            leadId: { type: 'string' }
+            leadId: { type: 'string' },
+            dateFrom: { type: 'string' },
+            dateTo: { type: 'string' }
           }
         }
       }
-    }, async (request) => {
-      const query = request.query as { filter?: FollowUpFilter; leadId?: string };
-      return { followUps: await adminFollowUpService.list(query.filter, query.leadId) };
+    }, async (request, reply) => {
+      const query = request.query as {
+        filter?: FollowUpFilter;
+        leadId?: string;
+        dateFrom?: unknown;
+        dateTo?: unknown;
+      };
+      const dates = parseDateRange(query);
+      if ('error' in dates) return reply.status(400).send({ error: dates.error });
+      return {
+        followUps: await adminFollowUpService.list(query.filter, query.leadId, {
+          dateFrom: dates.dateFrom?.toISOString(),
+          dateTo: dates.dateTo?.toISOString()
+        })
+      };
     });
 
     protectedServer.post('/admin/follow-ups', {
@@ -339,22 +369,12 @@ const adminRoutes: FastifyPluginAsync = async (server: FastifyInstance) => {
     });
 
     protectedServer.get('/admin/stats', async (request, reply) => {
-      const query = request.query as { dateFrom?: unknown; dateTo?: unknown };
-      const dateFrom = parseStatsDate(query.dateFrom);
-      const dateTo = parseStatsDate(query.dateTo);
-      if (dateFrom === null) {
-        return reply.status(400).send({ error: 'dateFrom must be a valid date' });
-      }
-      if (dateTo === null) {
-        return reply.status(400).send({ error: 'dateTo must be a valid date' });
-      }
-      if (dateFrom && dateTo && dateFrom > dateTo) {
-        return reply.status(400).send({ error: 'dateFrom must be before or equal to dateTo' });
-      }
+      const dates = parseDateRange(request.query as { dateFrom?: unknown; dateTo?: unknown });
+      if ('error' in dates) return reply.status(400).send({ error: dates.error });
 
       const stats = await adminLeadService.getStats({
-        dateFrom: dateFrom?.toISOString(),
-        dateTo: dateTo?.toISOString()
+        dateFrom: dates.dateFrom?.toISOString(),
+        dateTo: dates.dateTo?.toISOString()
       });
       return stats;
     });

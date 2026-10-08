@@ -13,6 +13,11 @@ export interface FollowUpInput {
   note: string;
 }
 
+export interface FollowUpDateRange {
+  dateFrom?: string;
+  dateTo?: string;
+}
+
 const followUpSelect = {
   id: true,
   leadId: true,
@@ -32,20 +37,31 @@ const followUpSelect = {
 } as const;
 
 export class AdminFollowUpService {
-  async list(filter?: FollowUpFilter, leadId?: string) {
+  async list(filter?: FollowUpFilter, leadId?: string, dateRange: FollowUpDateRange = {}) {
     const now = new Date();
     const where: Record<string, unknown> = {};
+    const scheduledAt: { gte?: Date; lt?: Date } = {};
 
     if (leadId) where.leadId = leadId;
     if (filter === 'completed') {
       where.status = FollowUpStatus.COMPLETED;
     } else if (filter === 'upcoming') {
       where.status = FollowUpStatus.PENDING;
-      where.scheduledAt = { gte: now };
+      scheduledAt.gte = now;
     } else if (filter === 'overdue') {
       where.status = FollowUpStatus.PENDING;
-      where.scheduledAt = { lt: now };
+      scheduledAt.lt = now;
     }
+
+    if (dateRange.dateFrom) {
+      const dateFrom = new Date(dateRange.dateFrom);
+      if (!scheduledAt.gte || dateFrom > scheduledAt.gte) scheduledAt.gte = dateFrom;
+    }
+    if (dateRange.dateTo) {
+      const dateTo = new Date(dateRange.dateTo);
+      if (!scheduledAt.lt || dateTo < scheduledAt.lt) scheduledAt.lt = dateTo;
+    }
+    if (Object.keys(scheduledAt).length) where.scheduledAt = scheduledAt;
 
     return prisma.followUp.findMany({
       where,
