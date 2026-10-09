@@ -2,7 +2,7 @@
 
 **Created:** 2026-10-07  
 **Repository:** `0xyusufz/whatsapp-ip-agent`  
-**Verified main commit:** `8160b376979594f0fb69cde30dd2f14e62089b96`  
+**Git checkpoint at start of AUD-011 reconciliation:** `0ad4a1debb5f6fccd1823b01ebe3d5cfd0fc05f1` (`main`; clean worktree; 11 commits ahead of the local `origin/main` tracking ref). The tracking ref was not refreshed, so this does not establish live remote state or whether these commits were pushed.
 **Purpose:** Track audit findings from identification through implementation and evidence-based verification.
 
 This is a documentation-only remediation tracker. It does not authorize implementation, database changes, deployment, commits, or pushes. The repository is the implementation source; `Whats app automation.pdf` remains the authoritative questionnaire reference. The questionnaire structure and core product behavior are protected.
@@ -47,7 +47,7 @@ Use only these statuses:
 - **Automated tests:** Focused durable-inbox, WhatsApp, Evolution, and application-lifecycle tests passed. The full backend suite was intentionally not run because its harness resets the database; do not claim 212/212 passed. Backend build, Prisma validation, and `git diff --check` passed.
 - **Manual verification:** On 2026-10-08, a real WhatsApp text message from an external phone was received through Evolution instance `genio-brain` using its authenticated `MESSAGES_UPSERT` webhook. The backend logged `POST /webhook/evolution`, provider `evolution`, `eventCount` 1, `eventTypes` `["text"]`, and HTTP 200. The bot successfully replied to the sender. No authentication 401 occurred during the controlled test window. Meta live verification remains deferred.
 - **Evidence:** Production Prisma verification reports nine migrations and `Database schema is up to date!` after deployment of `20261007233000_add_durable_whatsapp_inbox`. The controlled Evolution test verifies the tested Evolution path only; Meta live verification remains deferred.
-- **Commit:** Pending.
+- **Implementation commit:** `b5730f9ba778ba2e822d4fdc36e15c2d33e1f160` (`Add durable WhatsApp inbound processing`). This identifies the committed repository implementation; production verification evidence is recorded separately above.
 
 ### AUD-002 — Real dashboard status/date-range statistics
 
@@ -60,7 +60,7 @@ Use only these statuses:
 - **Automated tests:** 14 focused frontend tests passed, covering date-range parsing/serialization and bounds, CRM navigation/context, filter isolation, duplicate-query prevention, presets, and timezone boundary behavior. Backend admin tests include aggregate coverage for more than 100 Leads and date/status filtering; a successful execution result for those database-backed tests is not recorded here.
 - **Manual verification:** Browser verification passed for the Custom popover, Cancel, valid and invalid dates, inclusive bounds, KPI/service/status navigation, Incomplete, Follow-ups Today and Due, preset ranges, stale-filter clearing, CRM override isolation, and refresh/browser navigation behavior.
 - **Evidence:** Frontend production build passed; `git diff --check` passed; read-only review returned PASS. Dashboard implementation and verification are against the committed local application. Production deployment and current live Dashboard behavior are **not verified**; no deployment evidence is recorded.
-- **Commits:** `e8d1454` Fix dashboard lead statistics aggregation; `041756c` Apply dashboard date filter across CRM sections; `640efe0` Add dashboard date defaults to CRM pages; `dcb7d38` Improve dashboard KPI and service navigation; `683fe23` Add custom dashboard date range.
+- **Commits:** `e8d145410b1cab53e7f3738c9d9ade327e1bdd50` (statistics aggregation), `041756c72763059187fe058c372aec73a1b587fb` (date filtering), `640efe0e3fa4a3486f76c1d97c74fc24226f501b` (CRM date defaults), `dcb7d389e75775065bbae61e7ee22fa0c007e00c` (KPI/service navigation), `683fe2390acacb8c90f5ef11bc96a921cac504a7` (custom date range).
 - **Remaining gap:** No production deployment/live verification is evidenced. The backend database-backed aggregate test execution result is also not established by the available verification record.
 
 ### AUD-003 — Pipeline status links must filter Leads
@@ -74,7 +74,7 @@ Use only these statuses:
 - **Automated tests:** Focused `dashboardDateRange` tests passed 18/18; TypeScript passed; targeted ESLint passed; `git diff --check` passed.
 - **Manual verification:** Browser verification against the running Docker application passed for all eight status links, status filtering, preset and custom ranges, stale-filter isolation, search, pagination, direct URL navigation, and refresh. Actual application behavior was confirmed correct.
 - **Scope/evidence:** Scope audit confirmed the AUD-003 changes are limited to the five intended frontend files; AUD-002 behavior is semantically unchanged, and the separate AUD-004 changes were not touched by AUD-003.
-- **Commit:** Pending.
+- **Commit:** `5928f5ed854c513fc92c5e598ba5937820801ed6` (`Complete AUD-003 pipeline status filtering`).
 
 ### AUD-004 — Follow-up terminal-state protection
 
@@ -87,7 +87,7 @@ Use only these statuses:
 - **Automated tests:** Admin API suite passed 23/23, including direct service rejection, valid transitions, terminal-transition conflicts, missing records, activity assertions, and concurrent complete/cancel requests. The concurrency regression passed with exactly one winner and one transition activity. Backend TypeScript build, Prisma validation, and `git diff --check` passed.
 - **Manual verification:** Docker/admin UI verification passed for `PENDING → COMPLETED`, `PENDING → CANCELLED`, both terminal-state protections, and activity/history.
 - **Scope/evidence:** Final AUD-004 scope audit passed. Changes are limited to `backend/src/routes/admin.ts`, `backend/src/services/adminFollowUpService.ts`, and `backend/test/admin.test.ts`; no schema or migration change was needed.
-- **Commit:** Pending; AUD-004 remains uncommitted at HEAD `5928f5e`.
+- **Commit:** `da7da9069a71f15bc9d007b7871d251d587c485b` (`Complete AUD-004 follow-up terminal protection`).
 
 ### AUD-005 — Admin Lead query validation
 
@@ -99,7 +99,7 @@ Use only these statuses:
 - **Automated tests:** Focused Admin API suite passed 26/26. Backend build/TypeScript and Prisma validation passed.
 - **Runtime verification:** Production Docker rebuild passed. Live `/api/admin/leads` verification passed: valid queries returned HTTP 200; malformed/invalid queries returned HTTP 400; no unexpected HTTP 500 responses occurred; omitted pagination remained page 1 / limit 20.
 - **Evidence/scope:** `git diff --check` passed. Changes are limited to `backend/src/routes/admin.ts`, `backend/src/services/adminLeadService.ts`, `backend/test/admin.test.ts`, and this tracker plus `PROJECT_HANDOFF.md` documentation. No schema or migration files changed.
-- **Commit:** Pending.
+- **Commit:** `588c06ef25207f7225b0e2b66b9b996f759d710b` (`Complete AUD-005 admin lead query validation`).
 
 ### AUD-006 — Accurate incomplete-conversation progress
 
@@ -113,16 +113,18 @@ Use only these statuses:
 - **Automated tests:** Admin API tests passed 27/27. Regression coverage exercises all five paths, pre-selection progress, optional Trademark class, conditional Phone Call, stale `shared_comm`, derived/internal fields, list privacy, and matching detail progress. Backend build and frontend TypeScript check passed.
 - **Build/checks:** Frontend production build passed; `git diff --check` passed.
 - **Scope:** No schema or migration changes; no questionnaire engine/definition changes; no unrelated files changed.
-- **Commit:** Pending; AUD-006 remains uncommitted.
+- **Commit:** `1387ece7a1bf98b9f47e0e53bc5f802c2b2029e2` (`Complete AUD-006 incomplete conversation progress`).
 
 ### AUD-007 — Full multiple-enquiry regression test
 
 - **Priority:** P1
 - **Area:** Backend / Integration Tests
-- **Status:** OPEN
+- **Status:** VERIFIED
 - **Required real-flow scenario:** Complete enquiry 1 and confirm Lead 1; send `BACK`, select `1`, start and complete enquiry 2; confirm Lead 2 exists, Lead 1 is unchanged, Lead 2 has enquiry 2 answers, and CRM can retrieve both.
 - **Constraint:** Do not rely on manually inserting Lead 2 as the primary proof.
-- **Implementation / automated tests / manual verification / evidence / commit:** Pending.
+- **Implementation / automated tests:** Committed integration regression `backend/test/admin.test.ts` — `5a. Completing a second enquiry preserves and exposes both Leads in CRM`. It creates both Leads through the simulator questionnaire flow, verifies both belong to one Conversation, asserts Lead 1 is unchanged and Lead 2 has distinct answers, and retrieves both through CRM list/detail APIs. The focused relevant tests, backend build, Prisma validation, and `git diff --check` passed during implementation.
+- **Live WhatsApp verification:** Not established by the simulator regression; no live WhatsApp result is claimed for AUD-007.
+- **Commit:** `92585a0983c365efee88ddbf93b92b11761922f7` (`Complete AUD-007 multiple-enquiry regression`).
 
 ### AUD-008 — Determine n8n notification reliability requirement
 
@@ -135,7 +137,7 @@ Use only these statuses:
 - **Automated tests:** Existing `backend/test/n8n.test.ts` covers webhook payload/success, network failure not crashing the backend, a slow HTTP 500 not blocking the customer response, and no notification for incomplete conversations. These tests do not establish durable delivery or retry; no test changes were needed for this decision record.
 - **Future change:** If business requirements later make n8n delivery critical, durable delivery/retry must be handled as a separately authorized implementation task.
 - **Evidence / scope:** Decision supplied by product owner and recorded here. No production code, workflow, schema, migration, or configuration changes.
-- **Commit:** Pending.
+- **Commit:** `0ad4a1debb5f6fccd1823b01ebe3d5cfd0fc05f1` (`Complete AUD-008 n8n notification decision`).
 
 ### AUD-009 — Production Prisma migration status
 
@@ -146,7 +148,7 @@ Use only these statuses:
 - **Automated tests:** Not applicable to this operational verification.
 - **Manual verification:** Ran `npx prisma migrate status --schema=src/prisma/schema.prisma` after the AUD-001 migration deployment.
 - **Evidence:** Production has nine migrations; Prisma reported `Database schema is up to date!`
-- **Commit:** Pending with the AUD-001 implementation.
+- **Repository implementation commit:** `b5730f9ba778ba2e822d4fdc36e15c2d33e1f160` includes the durable-inbox migration. Production migration deployment and status verification are operational evidence, not a separate Git commit.
 - **Database migration required:** **YES — the AUD-001 durable-inbox migration was deployed.**
 
 ### AUD-010 — Backup and restore operational verification
@@ -155,17 +157,21 @@ Use only these statuses:
 - **Area:** Operations
 - **Status:** OPEN
 - **Verify:** Backup schedule and success, retention, restore procedure and verification, RPO, and RTO. Do not claim production backup verification until actually performed.
-- **Implementation / automated tests / manual verification / evidence / commit:** Pending.
+- **Deferral:** Operational execution is deferred because access to the actual production VPS is currently unavailable. The previously inspected machine was not confirmed to be production; missing paths there do not establish that production is absent. Production deployment path and live backup state remain unknown.
+- **Repository evidence:** Backup scripts and procedures exist, but no verified evidence establishes a successful production backup/restore, active schedule or pruning, or measured RPO/RTO.
+- **Implementation / automated tests / manual verification / evidence / commit:** Pending. Do not initialize Restic, create or overwrite secrets, run backups/pruning/restores, or change status until the actual production environment is identified and the required access and authorization exist.
 
 ### AUD-011 — Reconcile stale documentation
 
 - **Priority:** P2
 - **Area:** Documentation
-- **Status:** OPEN
-- **Known documents:** `PROJECT_HANDOFF.md`, `CONVERSATION_CONTINUITY_AUDIT.md`, `CONVERSATION_CONTINUITY_IMPLEMENTATION_PLAN.md`.
+- **Status:** FIXED
+- **Known documents:** `PROJECT_HANDOFF.md`, `CONVERSATION_CONTINUITY_AUDIT.md`, `CONVERSATION_CONTINUITY_IMPLEMENTATION_PLAN.md`, `docs/vps-phase10-pending.md`.
 - **Problem:** Old architecture assumptions may state that `Lead.conversationId` is unique, one Lead exists per Conversation, a second enquiry overwrites/upserts the existing Lead, or multiple historical Leads are unsupported.
 - **Expected:** Remove or clearly archive obsolete claims so future coding agents receive accurate architecture instructions.
-- **Implementation / automated tests / manual verification / evidence / commit:** Pending.
+- **Implementation:** Corrected the current handoff and tracker, marked the continuity audit/plan as historical and superseded without rewriting their historical findings, and clarified that the Phase 10 pending checklist does not establish production absence.
+- **Verification:** Reconciled claims against the current Prisma schema, Lead repository, ConversationService, committed AUD-007 simulator integration regression, and Git history. Documentation diff review and `git diff --check` passed.
+- **Commit:** Pending; documentation changes are not committed.
 
 ### AUD-012 — CRM operational usability improvements
 
@@ -219,8 +225,8 @@ Future migrations still require concrete justification. If a future implementati
 1. **Phase A — Reliability:** AUD-001.
 2. **Phase B — CRM correctness:** AUD-002, AUD-003, AUD-004, AUD-005, AUD-006.
 3. **Phase C — Regression safety:** AUD-007, AUD-008.
-4. **Phase D — Operations:** AUD-009 (already VERIFIED), AUD-010.
-5. **Phase E — Documentation:** AUD-011.
+4. **Phase D — Operations:** AUD-009 (VERIFIED), AUD-010 (OPEN; operationally deferred pending access to the confirmed production VPS).
+5. **Phase E — Documentation:** AUD-011 (documentation reconciliation implemented; commit pending).
 6. **Phase F — UX:** AUD-012, AUD-013, AUD-014.
 
 ## Change log

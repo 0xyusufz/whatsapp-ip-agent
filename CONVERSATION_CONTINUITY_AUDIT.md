@@ -1,5 +1,15 @@
 # Conversation Continuity Audit
 
+> **HISTORICAL / SUPERSEDED GUIDANCE — NOT CURRENT ARCHITECTURE**
+>
+> This audit records findings from 2026-09-29 and is retained as a historical
+> record. Its original one-Lead-per-Conversation assumptions and recommendations
+> were superseded by the later multiple-enquiry implementation. For current
+> behavior, consult `backend/src/prisma/schema.prisma` and the verified AUD-007
+> implementation/regression in `backend/test/admin.test.ts` (`5a. Completing a
+> second enquiry preserves and exposes both Leads in CRM`). A Conversation may
+> now have multiple Leads; `Lead.conversationId` is indexed, not unique.
+
 **Audit date:** 2026-09-29  
 **Repository:** `0xyusufz/whatsapp-ip-agent`  
 **HEAD:** `889f327` — `Add Meta WhatsApp Cloud API integration`  

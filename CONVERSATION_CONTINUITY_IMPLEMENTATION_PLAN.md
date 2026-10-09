@@ -1,6 +1,18 @@
 Conversation Continuity Implementation Plan
 Modify backend/src/services/conversationService.ts
 
+> **HISTORICAL / SUPERSEDED PLAN — DO NOT USE AS CURRENT ARCHITECTURE**
+>
+> This plan is retained as a historical record of the earlier design and
+> requirements. Its one-Lead-per-Conversation premise and related acceptance
+> criteria were superseded by the later multiple-enquiry implementation. For
+> current behavior, consult `backend/src/prisma/schema.prisma` and the verified
+> AUD-007 implementation/regression in `backend/test/admin.test.ts`
+> (`5a. Completing a second enquiry preserves and exposes both Leads in CRM`).
+> A Conversation may now have multiple Leads, `Lead.conversationId` is indexed
+> rather than unique, and completing a second enquiry creates another Lead
+> without replacing the first.
+
 Status: Plan only. No implementation, test, schema, migration, database, commit, or push is authorized by this document.  
 Approved source: CONVERSATION_CONTINUITY_AUDIT.md, Whats app automation.pdf, and the current committed repository.
 

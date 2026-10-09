@@ -1,7 +1,16 @@
 # Phase 10 VPS pending checklist
 
-All items in this document are **PENDING**. They require the future
-production VPS and cannot be completed from the repository alone.
+This checklist records repository-defined prerequisites and outstanding
+production verification/provisioning work. **PENDING** means the item is not
+verified by the available evidence; it does not establish that production is
+absent or that a production VPS has not been provisioned. The actual production
+VPS and deployment path remain unconfirmed while access is unavailable.
+Repository scripts and documentation do not prove production backup or restore
+operations have succeeded.
+
+The documented six-hour RPO and four-hour initial RTO in
+`docs/backup-restore.md` are targets only. Actual RPO/RTO remain unmeasured until
+supported by production backup and restore-drill evidence.
 
 ## VPS and host prerequisites
 

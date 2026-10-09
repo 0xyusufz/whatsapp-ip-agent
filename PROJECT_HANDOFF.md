@@ -1,11 +1,11 @@
 # WhatsApp IP Agent — Project Handoff
 
 **Document purpose:** Living, durable context for any agent taking over this repository.
-**Last updated:** 2026-10-08 23:11 (+05:30)
+**Last updated:** 2026-10-09 09:15 (+05:30)
 **Repository:** `0xyusufz/whatsapp-ip-agent`
 **Current branch:** `main`
-**Current HEAD:** `92585a0` (`Complete AUD-007 multiple-enquiry regression`)
-**Remote state:** UNKNOWN; not checked during this documentation update.
+**Current local HEAD:** `0ad4a1debb5f6fccd1823b01ebe3d5cfd0fc05f1` (`Complete AUD-008 n8n notification decision`)
+**Upstream tracking:** Local `origin/main` tracking ref is 11 commits behind this branch; it was not refreshed, so live remote state and push status are UNKNOWN.
 
 > This document describes the current repository and working-tree state. It is not permission to commit, push, deploy, modify production, or alter the database.
 
@@ -46,7 +46,8 @@ The repository supports multiple independent enquiry records per Conversation.
 The one-to-many relation is represented by the
 `20261003090000_remove_lead_conversation_unique` migration, which removes the
 old unique constraint and adds a non-unique `conversation_id` index without
-rewriting existing Lead rows.
+rewriting existing Lead rows. Completed enquiries create separate Lead records;
+a second completed enquiry preserves the first Lead and its answers.
 
 The most important current product rule is:
 
@@ -54,23 +55,42 @@ The most important current product rule is:
 
 ## 2. Exact Git state
 
-Current status:
+Git state at the start of this AUD-011 documentation reconciliation:
 
 ```text
- M PROJECT_AUDIT_TRACKER.md
- M PROJECT_HANDOFF.md
+branch: main
+HEAD: 0ad4a1debb5f6fccd1823b01ebe3d5cfd0fc05f1
+working tree: clean
+local branch: 11 commits ahead of local origin/main tracking ref
 ```
 
-There are:
-- HEAD is `92585a0`; the worktree was clean before this AUD-008 documentation update.
-- There are no staged changes. The only current modifications are the two documentation files above; no application changes are part of this update.
-- No commit or push has been made for this AUD-008 documentation update.
+The tracking ref was not refreshed. Whether these commits have been pushed to the live remote is UNKNOWN. The current AUD-011 documentation-only work modifies exactly:
 
-Do not discard these documentation changes without reviewing them. Do not modify unrelated user work.
+```text
+PROJECT_AUDIT_TRACKER.md
+PROJECT_HANDOFF.md
+CONVERSATION_CONTINUITY_AUDIT.md
+CONVERSATION_CONTINUITY_IMPLEMENTATION_PLAN.md
+docs/vps-phase10-pending.md
+```
+
+There are no application, test, schema, migration, backup-script, or production-configuration changes. This documentation work is uncommitted and unstaged; no commit or push has been made.
 
 ## 3. Recent committed history
 
-The relevant chronological history is:
+Recent verified audit checkpoints:
+
+```text
+0ad4a1d Complete AUD-008 n8n notification decision
+92585a0 Complete AUD-007 multiple-enquiry regression
+1387ece Complete AUD-006 incomplete conversation progress
+588c06e Complete AUD-005 admin lead query validation
+da7da90 Complete AUD-004 follow-up terminal protection
+5928f5e Complete AUD-003 pipeline status filtering
+b5730f9 Add durable WhatsApp inbound processing
+```
+
+The older foundational history includes:
 
 ```text
 64b6b1d chore: add gitignore
@@ -375,17 +395,20 @@ Primary Prisma models:
 Important behavior:
 
 - A Conversation is unique by `(channel, externalUserId)`.
-- A Lead is currently unique by `conversationId`.
-- A completed flow upserts the Lead at completion.
-- Missing completed Leads can be recovered from stored conversation data.
+- A Conversation may have multiple Leads. `Lead.conversationId` has a non-unique index, not a unique constraint.
+- Each completed enquiry creates a new Lead with `leadRepository.createFromConversation`; completion does not upsert or overwrite the previous Lead.
+- A new Lead is created only when the enquiry completes. If a completed Conversation has no linked Lead, stored conversation data can be used to create the missing Lead.
 - WhatsApp inbound deduplication uses `ProcessedWhatsappMessage`.
 - Inbound deduplication and outbound creation are transactional.
 - PostgreSQL advisory transaction locks serialize messages for one channel/user.
 - n8n notification is best-effort and happens after the Lead persistence transaction. Failure does not invalidate Lead creation, delivery is not guaranteed, and there is no durable notification retry/outbox requirement under the current product decision. Current visibility is logs/warnings; operational alerting, if desired, is future operational work. The WhatsApp outbound outbox/retry path is separate.
 
-Important unresolved data-model consideration:
+The committed AUD-007 integration regression verifies that completing a second enquiry creates a second Lead on the same Conversation, preserves Lead 1 unchanged, and makes both records retrievable through CRM list/detail APIs. This is simulator-based integration evidence, not live WhatsApp verification.
 
-`Lead.conversationId` is unique. The current finalized behavior preserves the existing Lead while a new enquiry is incomplete. If a second enquiry is later completed on the same Conversation, the current upsert model will reuse that Lead row. Supporting multiple historical Leads per user would require an explicit product/schema decision and is out of scope for the current work.
+The completion block in `ConversationService` contains a legacy comment that
+calls the operation an “upsert”; the actual call is
+`leadRepository.createFromConversation`, which uses Prisma `lead.create`. The
+comment was not changed in this documentation-only task.
 
 ### Migration history
 
@@ -708,11 +731,24 @@ AUD-006 Accurate incomplete-conversation progress:
 | `git diff --check` | Passed |
 | Scope | Six AUD-006 application/test files; no schema/migration, questionnaire engine/definition, or unrelated changes |
 
-## 15. Current test blocker
+AUD-007 multiple-enquiry regression:
+
+| Validation | Result |
+|---|---|
+| Integration test | `backend/test/admin.test.ts` — `5a. Completing a second enquiry preserves and exposes both Leads in CRM`; the test creates both Leads through simulator questionnaire flow and verifies same-Conversation linkage, unchanged Lead 1, distinct Lead 2 answers, and CRM list/detail retrieval |
+| Focused tests, backend build, Prisma validation, `git diff --check` | Passed during implementation |
+| Live WhatsApp verification | Not established by this simulator regression; no live WhatsApp result is claimed |
+| Commit | `92585a0983c365efee88ddbf93b92b11761922f7` |
+
+AUD-008’s BEST-EFFORT n8n notification decision is documented and committed as `0ad4a1debb5f6fccd1823b01ebe3d5cfd0fc05f1`. AUD-009’s production Prisma migration status is recorded VERIFIED in the tracker; its evidence is operational, while the migration implementation is included in `b5730f9ba778ba2e822d4fdc36e15c2d33e1f160`.
+
+The audit tracker records AUD-001 through AUD-009 as VERIFIED. This handoff summarizes their recorded evidence; it does not claim that every historical test or live operation was rerun during the current documentation reconciliation.
+
+## 15. Historical test synchronization note
 
 The full backend suite was not run for the AUD-001 implementation because its harness resets the database. Focused durable-inbox and lifecycle tests passed, as did backend build, Prisma validation, and `git diff --check`.
 
-A separate Evolution test-suite issue remains pending: the Meta-provider outbound test can fail due to asynchronous lifecycle/test synchronization when Meta is active. This is a test synchronization issue and is not evidence that the Meta provider itself is broken. The Meta live path and this remaining test synchronization issue require separate verification/fix.
+A prior handoff recorded an Evolution test-suite synchronization issue involving the Meta-provider outbound test while Meta was active. Its current status was not rechecked during AUD-011. It is a historical test observation, not evidence that the Meta provider is defective.
 
 Phase 2 local Docker verification passed:
 
@@ -732,14 +768,14 @@ backend/test/evolution.test.ts
 uses Meta outbound provider for Evolution inbound while Meta is active
 ```
 
-The remaining failure is associated with asynchronous lifecycle/test synchronization when the test runs with Meta active. Continue to diagnose the synchronization behavior without concluding that the Meta provider implementation is defective. Keep any reruns isolated and do not run the database-resetting full suite without authorization.
+At the time of that earlier report, the observed failure was associated with asynchronous lifecycle/test synchronization when the test ran with Meta active. Current reproduction status is UNKNOWN; any future rerun should remain isolated and should not use the database-resetting full suite without authorization.
 
 ## 16. Immediate next work
 
-1. Review the six uncommitted AUD-006 files and commit only with explicit authorization.
-2. AUD-001 through AUD-006 are VERIFIED; AUD-001 through AUD-005 are committed.
-3. Await the user's direction for the next tracker item.
-4. Do not commit, push, or deploy without applicable authorization.
+1. AUD-011 documentation reconciliation is implemented in the five files listed in §2; review the resulting diff. The tracker records AUD-011 as FIXED, with commit pending.
+2. AUD-010 remains OPEN and operationally deferred until access to the actual production VPS is available and its identity/deployment path can be confirmed.
+3. Once AUD-011 is closed under the project’s approval/commit process, proceed only with the next authorized audit task.
+4. Do not commit, push, deploy, or perform production operations without applicable authorization.
 
 AUD-001 verification commands/results:
 
@@ -765,8 +801,8 @@ The full backend test suite was intentionally not run for AUD-001 because the te
 | 6 | n8n notifications/admin | Implemented |
 | 7 | Production Docker/Caddy | Repository configuration implemented |
 | 8 | Meta/Evolution/continuity/security foundations | Implemented in repository |
-| 9 | WhatsApp inbound/outbound integration and reliability | Implemented and validated; final repository authorization/state remains |
-| 10 | VPS, backups, restore, monitoring, handover | Repository foundation only; operational work pending |
+| 9 | WhatsApp inbound/outbound integration and reliability | Repository implementation is committed and validated; production verification is limited to the specific evidence recorded in this handoff |
+| 10 | VPS, backups, restore, monitoring, handover | Repository foundation exists; operational verification is pending and AUD-010 is deferred pending access to the confirmed production VPS |
 
 CRM capability status:
 
@@ -800,6 +836,17 @@ Pending operational work:
 - RPO/RTO measurement;
 - final production health verification;
 - final handover.
+
+AUD-010 remains **OPEN and operationally DEFERRED** because access to the
+actual production VPS is currently unavailable. The machine previously
+inspected was not confirmed to be production; missing paths on that machine do
+not establish that production is absent. The actual production deployment path
+and live backup state remain **UNKNOWN**. Repository scripts and documentation
+do not verify successful production backup/restore, active scheduling/pruning,
+or measured RPO/RTO. The six-hour RPO and four-hour initial RTO are documented
+targets only. Do not perform backup, initialization, pruning, or restore
+operations until the production environment is identified and the required
+access, review, and explicit authorization are in place.
 
 See:
 
@@ -866,10 +913,11 @@ Do not add:
 
 ## 21. Commit/push/deploy policy
 
-The AUD-006 implementation/test files remain uncommitted and unpushed until:
-
-1. the exact diff is reviewed;
-2. explicit authorization is given to commit or push.
+Review the exact diff before any commit or push, and do so only with explicit
+authorization. The current AUD-011 documentation changes are uncommitted and
+unstaged. The local `origin/main` tracking ref is 11 commits behind local HEAD;
+because it was not refreshed, it does not establish the live remote state or
+whether commits were pushed.
 
 The full backend suite was intentionally not run for AUD-001 due to its database-reset behavior; do not state that it passed. The Evolution integration verification refers only to the controlled production test and does not complete Meta live verification.
 
@@ -884,21 +932,31 @@ Never deploy unreviewed or uncommitted source. Deploy only the exact reviewed co
 ## 22. Resume checklist for the next agent
 
 ```text
-[ ] Read this file completely.
-[ ] Run git status --short.
-[ ] Review the six uncommitted AUD-006 files; do not alter AUD-001 through AUD-005.
-[ ] Preserve the verified questionnaire-aware conversation progress contract and regression coverage.
-[ ] Do not commit, push, or deploy without authorization.
-[ ] Await direction before beginning another audit item.
+[ ] Read this handoff and verify actual Git state before relying on its checkpoint.
+[ ] Review the five documentation-only AUD-011 changes; no application or schema files are in scope.
+[ ] Keep the current multi-Lead-per-Conversation behavior and AUD-007 regression intact.
+[ ] Keep AUD-010 OPEN/deferred until the actual production VPS and deployment path are confirmed and operational evidence is collected.
+[ ] Do not commit, push, deploy, or perform backup/restore operations without authorization.
 ```
 
 ## 23. Bottom line
 
-The repository is a deterministic WhatsApp IP enquiry agent with Meta and Evolution support. AUD-001 through AUD-006 are recorded VERIFIED; AUD-001 through AUD-005 are committed, with current HEAD `588c06e`. AUD-006 questionnaire-aware incomplete-conversation progress passed the Admin API suite 27/27, backend build, frontend TypeScript check, frontend production build, and `git diff --check`. Its regression coverage includes all five paths and stale `shared_comm`/Phone Call data. No schema/migration or questionnaire engine/definition changes were made. AUD-006 remains uncommitted in exactly six application/test files.
+The local branch is `main` at `0ad4a1debb5f6fccd1823b01ebe3d5cfd0fc05f1`; its worktree was clean before this documentation task, and the current five-file AUD-011 documentation diff is uncommitted and unstaged. The branch is 11 commits ahead of the local `origin/main` tracking ref, which was not refreshed; push status is UNKNOWN.
 
-The Evolution webhook authentication/integration passed a controlled production verification after disabling the global webhook; this does not verify the Meta live path. A separate Meta-active Evolution test synchronization issue remains pending and is not evidence of a broken Meta provider. Broader production/VPS/AWS/TLS/backup state remains UNKNOWN except for the explicitly recorded narrow verifications. No commit or push has been made for AUD-006.
+The tracker records AUD-001 through AUD-009 as VERIFIED. AUD-007’s committed automated simulator regression verifies two completed enquiry Leads on one Conversation and CRM retrieval; it is not live WhatsApp evidence. AUD-008 BEST-EFFORT is documented and committed. AUD-010 remains OPEN and deferred because the user currently lacks access to the actual production VPS and the previously inspected machine was not confirmed as production. The production deployment path, successful production backups/restores, active schedule/pruning, and measured RPO/RTO remain UNKNOWN; documented six-hour RPO and four-hour initial RTO are targets only.
+
+AUD-011 documentation reconciliation is implemented in the five allowed documentation files; the tracker records it as FIXED with commit pending. No application code, tests, schema, migrations, backup scripts, or production configuration were changed.
 
 ## 24. Change log
+
+### 2026-10-09 09:15 (+05:30) — AUD-011 documentation reconciliation
+
+- Reconciled stale Lead-cardinality statements against the current Prisma schema, Lead repository, ConversationService, and committed AUD-007 simulator regression. One Conversation may have multiple Leads; each completed enquiry creates a new Lead and preserves prior Leads.
+- Marked the continuity audit and implementation plan as historical/superseded, preserving their original findings while directing readers to current schema and AUD-007 evidence.
+- Reconciled verified audit commit references from Git history and distinguished AUD-007 simulator evidence from live WhatsApp verification.
+- Kept AUD-010 OPEN and documented its operational deferral: actual production VPS access is unavailable, the previously inspected machine was not confirmed as production, and production path/backup state remain UNKNOWN.
+- Clarified the Phase 10 pending checklist records unverified work and does not prove production is absent; RPO/RTO remain targets, not measurements.
+- Changed only the five allowed documentation files. Documentation changes are uncommitted and unstaged; no commit or push was made.
 
 ### 2026-10-08 23:11 (+05:30) — AUD-008 best-effort decision
 
