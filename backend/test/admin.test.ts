@@ -628,6 +628,111 @@ test.describe('Admin API', () => {
     assert.strictEqual(decoded.displayValue, 'Pharmaceutical');
   });
 
+  test('5b. GET /admin/leads includes latest CRM activity and earliest pending follow-up', async () => {
+    const lead = await prisma.lead.findFirstOrThrow();
+    const conversation = await prisma.conversation.create({
+      data: { channel: 'test', externalUserId: 'lead-summary-without-activity', isCompleted: true, data: {} }
+    });
+    const leadWithoutActivity = await prisma.lead.create({
+      data: {
+        conversationId: conversation.id,
+        name: 'No Activity Lead',
+        organization: '',
+        email: 'no-activity@test.com',
+        mobile: '',
+        city: '',
+        preferredComm: '1',
+        flowType: 'patent',
+        answers: {}
+      }
+    });
+    const leadWithoutActivityOrFollowUp = await prisma.lead.create({
+      data: {
+        conversationId: conversation.id,
+        name: 'No Activity or Follow-up Lead',
+        organization: '',
+        email: 'no-activity-no-follow-up@test.com',
+        mobile: '',
+        city: '',
+        preferredComm: '1',
+        flowType: 'patent',
+        answers: {}
+      }
+    });
+    const timestamps = {
+      olderActivity: new Date('2026-10-01T10:00:00.000Z'),
+      newerActivity: new Date('2026-10-02T10:00:00.000Z'),
+      earlyFollowUp: new Date('2026-10-03T10:00:00.000Z'),
+      lateFollowUp: new Date('2026-10-04T10:00:00.000Z'),
+      completedBeforePending: new Date('2026-10-02T10:00:00.000Z'),
+      cancelledBeforePending: new Date('2026-10-02T11:00:00.000Z')
+    };
+    await prisma.activity.createMany({
+      data: [
+        { leadId: lead.id, type: 'NOTE_ADDED', description: 'Older activity', createdAt: timestamps.olderActivity },
+        { leadId: lead.id, type: 'NOTE_EDITED', description: 'Latest activity', createdAt: timestamps.newerActivity }
+      ]
+    });
+    await prisma.followUp.createMany({
+      data: [
+        { leadId: lead.id, scheduledAt: timestamps.earlyFollowUp, note: 'First pending follow-up', status: 'PENDING' },
+        { leadId: lead.id, scheduledAt: timestamps.lateFollowUp, note: 'Second pending follow-up', status: 'PENDING' },
+        { leadId: lead.id, scheduledAt: timestamps.completedBeforePending, note: 'Completed follow-up', status: 'COMPLETED' },
+        { leadId: leadWithoutActivity.id, scheduledAt: timestamps.cancelledBeforePending, note: 'Cancelled follow-up', status: 'CANCELLED' }
+      ]
+    });
+
+    const validCookie = await getAuthenticatedCookie();
+    const response = await app.inject({
+      method: 'GET',
+      url: '/admin/leads?limit=100',
+      headers: { cookie: validCookie }
+    });
+    assert.strictEqual(response.statusCode, 200);
+
+    const leads = response.json().leads as Array<{
+      id: string;
+      lastActivityAt: string | null;
+      nextFollowUpAt: string | null;
+    }>;
+    const leadSummary = leads.find(item => item.id === lead.id);
+    const noActivitySummary = leads.find(item => item.id === leadWithoutActivity.id);
+    const noRecordsSummary = leads.find(item => item.id === leadWithoutActivityOrFollowUp.id);
+    assert.ok(leadSummary);
+    assert.strictEqual(leadSummary.lastActivityAt, timestamps.newerActivity.toISOString());
+    assert.strictEqual(leadSummary.nextFollowUpAt, timestamps.earlyFollowUp.toISOString());
+    assert.ok(noActivitySummary);
+    assert.strictEqual(noActivitySummary.lastActivityAt, null);
+    assert.strictEqual(noActivitySummary.nextFollowUpAt, null);
+    assert.ok(noRecordsSummary);
+    assert.strictEqual(noRecordsSummary.lastActivityAt, null);
+    assert.strictEqual(noRecordsSummary.nextFollowUpAt, null);
+
+    const filteredFirstPage = await app.inject({
+      method: 'GET',
+      url: '/admin/leads?search=No%20Activity&flowType=patent&page=1&limit=1',
+      headers: { cookie: validCookie }
+    });
+    assert.strictEqual(filteredFirstPage.statusCode, 200);
+    const firstPage = filteredFirstPage.json();
+    assert.strictEqual(firstPage.pagination.page, 1);
+    assert.strictEqual(firstPage.pagination.limit, 1);
+    assert.strictEqual(firstPage.pagination.total, 2);
+    assert.strictEqual(firstPage.leads.length, 1);
+
+    const filteredSecondPage = await app.inject({
+      method: 'GET',
+      url: '/admin/leads?search=No%20Activity&flowType=patent&page=2&limit=1',
+      headers: { cookie: validCookie }
+    });
+    assert.strictEqual(filteredSecondPage.statusCode, 200);
+    const secondPage = filteredSecondPage.json();
+    assert.strictEqual(secondPage.pagination.page, 2);
+    assert.strictEqual(secondPage.pagination.total, 2);
+    assert.strictEqual(secondPage.leads.length, 1);
+    assert.notStrictEqual(firstPage.leads[0].id, secondPage.leads[0].id);
+  });
+
   test('5a. Completing a second enquiry preserves and exposes both Leads in CRM', async () => {
     const validCookie = await getAuthenticatedCookie();
     const userId = 'aud007-multiple-enquiries';

@@ -142,6 +142,18 @@ export function dashboardNavigationHref(
   return `${targetPath}?${params.toString()}`;
 }
 
+export function getFollowUpLeadId(searchParams: URLSearchParams): string | undefined {
+  const leadId = searchParams.get('leadId');
+  return leadId?.trim() ? leadId : undefined;
+}
+
+export function getFollowUpLeadSelection<T extends { id: string }>(
+  requestedLeadId: string | undefined,
+  leads: T[]
+): T | undefined {
+  return (requestedLeadId && leads.find(lead => lead.id === requestedLeadId)) || leads[0];
+}
+
 export function getDashboardDateBounds(range: DashboardRange, now: Date): DateBounds {
   if (range === 'all_time') return {};
   if (range === 'custom') return {};

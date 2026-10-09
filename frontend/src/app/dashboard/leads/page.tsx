@@ -232,6 +232,8 @@ function LeadsPageContent() {
                   <th>Phone</th>
                   <th>Location</th>
                   <th>Created</th>
+                  <th>Last activity</th>
+                  <th>Next follow-up</th>
                   <th><span className="sr-only">Action</span></th>
                 </tr>
               </thead>
@@ -264,6 +266,8 @@ function LeadsPageContent() {
                     </td>
                     <td>{lead.city || '—'}</td>
                     <td>{formatDate(lead.createdAt)}</td>
+                    <td>{lead.lastActivityAt ? formatDate(lead.lastActivityAt) : 'No activity'}</td>
+                    <td>{lead.nextFollowUpAt ? formatDate(lead.nextFollowUpAt) : 'Not scheduled'}</td>
                     <td>
                       <Link href={navigationHref(`/dashboard/leads/${lead.id}`)} className="row-action">
                         View <span>→</span>

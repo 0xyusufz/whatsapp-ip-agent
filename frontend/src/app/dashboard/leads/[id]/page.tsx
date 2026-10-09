@@ -52,7 +52,9 @@ function LeadDetailContent({ params }: { params: Promise<{ id: string }> }) {
   const searchParams = useSearchParams();
   const query = searchParams.toString();
   const range = parseDashboardRange(searchParams.get('range'));
-  const navigationHref = (path: string) => dashboardNavigationHref(path, range, pathname, query);
+  const navigationHref = (path: string, extra?: Record<string, string>) => (
+    dashboardNavigationHref(path, range, pathname, query, extra)
+  );
   const [lead, setLead] = useState<Lead | null>(null);
   const [loading, setLoading] = useState(true);
   const [statusError, setStatusError] = useState('');
@@ -215,6 +217,10 @@ function LeadDetailContent({ params }: { params: Promise<{ id: string }> }) {
   const waUrl = rawPhone ? `https://wa.me/${rawPhone}` : null;
   const telUrl = lead.mobile ? `tel:${lead.mobile}` : null;
   const mailUrl = lead.email ? `mailto:${lead.email}` : null;
+  const nextFollowUp = followUps
+    .filter(followUp => followUp.status === 'PENDING')
+    .sort((a, b) => new Date(a.scheduledAt).getTime() - new Date(b.scheduledAt).getTime())[0];
+  const scheduleFollowUpHref = navigationHref('/dashboard/follow-ups', { leadId: lead.id });
 
   return (
     <div className="page-container formal-lead-page">
@@ -525,6 +531,33 @@ function LeadDetailContent({ params }: { params: Promise<{ id: string }> }) {
 
         {/* Right Column (35% width): Follow-ups, Internal Notes, Activity */}
         <div className="formal-side-col">
+          <section className="formal-panel">
+            <div className="formal-panel-header">
+              <div>
+                <h2 className="formal-panel-title">Next follow-up</h2>
+                <p className="formal-panel-desc">Earliest pending reminder for this enquiry</p>
+              </div>
+            </div>
+            <div className="formal-divider" />
+            {followUpsLoading ? (
+              <div className="formal-empty-box">Loading follow-ups...</div>
+            ) : followUpsError ? (
+              <div className="formal-empty-box error-text">{followUpsError}</div>
+            ) : nextFollowUp ? (
+              <div className="formal-followup-item">
+                <span className="formal-followup-date">{formatDate(nextFollowUp.scheduledAt)}</span>
+                <p className="formal-followup-note">{nextFollowUp.note}</p>
+              </div>
+            ) : (
+              <div className="formal-empty-box">
+                <p>No pending follow-up is scheduled for this enquiry.</p>
+                <Link href={scheduleFollowUpHref} className="button subtle" style={{ fontSize: '12px', marginTop: '8px' }}>
+                  + Schedule follow-up
+                </Link>
+              </div>
+            )}
+          </section>
+
           {/* Card 4: Scheduled Follow-ups */}
           <section className="formal-panel">
             <div className="formal-panel-header">

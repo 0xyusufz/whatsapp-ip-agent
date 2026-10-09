@@ -5,6 +5,8 @@ import {
   dashboardNavigationHref,
   dashboardStatusHref,
   formatBusinessDateTime,
+  getFollowUpLeadId,
+  getFollowUpLeadSelection,
   getCustomDateBounds,
   getBusinessDayBounds,
   getDashboardDateBounds,
@@ -382,4 +384,33 @@ test('Dashboard status navigation does not inherit a Leads page-specific overrid
     ['range', 'last_7_days'],
     ['status', 'CLOSED']
   ]);
+});
+
+test('Lead-specific follow-up navigation preselects the Lead and ordinary navigation stays unscoped', () => {
+  const leads = [{ id: 'lead-1' }, { id: 'lead-42' }];
+  const selectedHref = dashboardNavigationHref(
+    '/dashboard/follow-ups',
+    'last_30_days',
+    '/dashboard/leads/lead-42',
+    'range=last_30_days',
+    { leadId: 'lead-42' }
+  );
+  const selectedParams = new URL(selectedHref, 'https://example.test').searchParams;
+  const requestedLeadId = getFollowUpLeadId(selectedParams);
+  assert.strictEqual(requestedLeadId, 'lead-42');
+  assert.strictEqual(getFollowUpLeadSelection(requestedLeadId, leads)?.id, 'lead-42');
+  assert.strictEqual(selectedParams.get('range'), 'last_30_days');
+
+  const ordinaryHref = dashboardNavigationHref(
+    '/dashboard/follow-ups',
+    'current_month',
+    '/dashboard',
+    'range=current_month'
+  );
+  const ordinaryParams = new URL(ordinaryHref, 'https://example.test').searchParams;
+  const ordinaryLeadId = getFollowUpLeadId(ordinaryParams);
+  assert.strictEqual(ordinaryLeadId, undefined);
+  assert.strictEqual(getFollowUpLeadSelection(ordinaryLeadId, leads)?.id, 'lead-1');
+  assert.strictEqual(ordinaryParams.get('range'), 'current_month');
+  assert.strictEqual(getFollowUpLeadId(new URLSearchParams('leadId=%20')), undefined);
 });

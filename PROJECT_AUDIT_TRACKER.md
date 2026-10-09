@@ -171,16 +171,21 @@ Use only these statuses:
 - **Expected:** Remove or clearly archive obsolete claims so future coding agents receive accurate architecture instructions.
 - **Implementation:** Corrected the current handoff and tracker, marked the continuity audit/plan as historical and superseded without rewriting their historical findings, and clarified that the Phase 10 pending checklist does not establish production absence.
 - **Verification:** Reconciled claims against the current Prisma schema, Lead repository, ConversationService, committed AUD-007 simulator integration regression, and Git history. Documentation diff review and `git diff --check` passed.
-- **Commit:** Pending; documentation changes are not committed.
+- **Commit:** `9db0089f328d3497284137fed9e52c81634cb318` (`Reconcile stale project documentation`).
 
 ### AUD-012 — CRM operational usability improvements
 
 - **Priority:** P2
-- **Area:** Frontend
-- **Status:** OPEN
+- **Area:** Backend + Frontend
+- **Status:** VERIFIED
 - **Recommended scope:** Help answer “What needs my attention today?” with useful dashboard counts/date ranges; Lead-list name, organisation, service, status, created date, last activity, and next follow-up; and Lead-detail contact, enquiry type, answers, status, notes, activity, follow-ups, other enquiries, and next action.
 - **Constraint:** Do not add unnecessary complexity.
-- **Implementation / automated tests / manual verification / evidence / commit:** Pending.
+- **Implementation:** The paginated Lead API returns latest CRM Activity and earliest pending follow-up timestamps through two batched aggregates; list columns show these values or explicit empty states. Lead detail surfaces the next pending reminder and links to the existing follow-up scheduler with that Lead preselected. Follow-up scheduling resolves the requested Lead from the first page or fetches it directly when it is outside the first 100; ordinary navigation retains its prior default. No schema, migration, questionnaire, provider, or outbound behavior changed. Dashboard date calculations, filters, and cards were not changed; the explanatory paragraph was subsequently removed at the user's request.
+- **Automated tests:** `cd backend && npm test` passed: 227 passed, 0 failed, 0 skipped, exit code 0. The sequential full suite includes the Admin API regressions for latest CRM Activity, missing activity/follow-up, earliest pending follow-up, completed/cancelled exclusion, and filtered pagination. Dashboard date-range tests passed 19/19, including Lead-specific and unscoped follow-up selection.
+- **Build and validation:** Backend production build (`cd backend && npm run build`) passed. Prisma validation (`cd backend && npx prisma validate --schema src/prisma/schema.prisma`) passed. Frontend production build (`cd frontend && npm run build`) passed, including compilation, TypeScript, static page generation, and optimization; Next.js emitted a non-fatal warning that it ignored `/Users/mdyusuffatah/package-lock.json` because it is outside the repository. `git diff --check` passed. Targeted ESLint passed for changed frontend files except the follow-up page; its two findings (`Date.now()` during render and synchronous state update through the existing loading effect) were verified in the starting revision.
+- **Manual browser verification:** PASS, based on the user's confirmation that AUD-012 was manually verified in the browser. This is manual acceptance evidence, not an automated browser test.
+- **Files:** `backend/src/services/adminLeadService.ts`, `backend/test/admin.test.ts`, `frontend/src/app/dashboard/follow-ups/page.tsx`, `frontend/src/app/dashboard/leads/[id]/page.tsx`, `frontend/src/app/dashboard/leads/page.tsx`, `frontend/src/lib/dashboardDateRange.test.ts`, `frontend/src/lib/dashboardDateRange.ts`, `frontend/src/types/index.ts`, `PROJECT_AUDIT_TRACKER.md`, and `PROJECT_HANDOFF.md`.
+- **Commit / push:** None; changes remain uncommitted and unstaged for the user's later review. No push or deployment.
 
 ### AUD-013 — Follow-up timezone clarity
 
@@ -226,8 +231,8 @@ Future migrations still require concrete justification. If a future implementati
 2. **Phase B — CRM correctness:** AUD-002, AUD-003, AUD-004, AUD-005, AUD-006.
 3. **Phase C — Regression safety:** AUD-007, AUD-008.
 4. **Phase D — Operations:** AUD-009 (VERIFIED), AUD-010 (OPEN; operationally deferred pending access to the confirmed production VPS).
-5. **Phase E — Documentation:** AUD-011 (documentation reconciliation implemented; commit pending).
-6. **Phase F — UX:** AUD-012, AUD-013, AUD-014.
+5. **Phase E — Documentation:** AUD-011 (documentation reconciliation committed as `9db0089`).
+6. **Phase F — UX:** AUD-012 (VERIFIED), AUD-013, AUD-014.
 
 ## Change log
 

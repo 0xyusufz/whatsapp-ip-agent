@@ -9,7 +9,7 @@ import DateTimePicker from '@/components/DateTimePicker';
 import CustomSelect from '@/components/CustomSelect';
 import DatePicker from '@/components/DatePicker';
 import { useDashboardDateFilter } from '@/hooks/useDashboardDateFilter';
-import { formatBusinessDateTime, getBusinessDayBounds, isSameBusinessDay } from '@/lib/dashboardDateRange';
+import { formatBusinessDateTime, getBusinessDayBounds, getFollowUpLeadId, getFollowUpLeadSelection, isSameBusinessDay } from '@/lib/dashboardDateRange';
 
 function getInitials(name: string) {
   const clean = name.replace(/^(Dr\.|Mr\.|Ms\.|Mrs\.|Prof\.)\s*/i, '').trim();
@@ -228,6 +228,7 @@ function FollowUpsPageContent() {
   const { bounds, inputs, hasOverride, setDate, clearOverride, navigationHref } = useDashboardDateFilter();
   const searchParams = useSearchParams();
   const pageFilter = searchParams.get('filter');
+  const requestedLeadId = getFollowUpLeadId(searchParams);
   const followUpFilter = pageFilter === 'today' ? 'today' : pageFilter === 'overdue' ? 'overdue' : undefined;
   const [followUps, setFollowUps] = useState<FollowUp[]>([]);
   const [leads, setLeads] = useState<Lead[]>([]);
@@ -272,8 +273,25 @@ function FollowUpsPageContent() {
     const loadLeads = async () => {
       try {
         const data: LeadsResponse = await fetchApi('/admin/leads?page=1&limit=100');
-        setLeads(data.leads || []);
-        if (data.leads && data.leads[0]) setLeadId(data.leads[0].id);
+        const availableLeads = data.leads || [];
+        setLeads(availableLeads);
+        const selectedLead = getFollowUpLeadSelection(requestedLeadId, availableLeads);
+        if (requestedLeadId) {
+          if (selectedLead?.id === requestedLeadId) {
+            setLeadId(selectedLead.id);
+          } else {
+            try {
+              const selected = await fetchApi(`/admin/leads/${encodeURIComponent(requestedLeadId)}`);
+              setLeads(current => [selected.lead, ...current.filter(lead => lead.id !== selected.lead.id)]);
+              setLeadId(selected.lead.id);
+            } catch {
+              setFormError('The selected lead could not be loaded. Select a lead to continue.');
+              if (availableLeads[0]) setLeadId(availableLeads[0].id);
+            }
+          }
+        } else if (selectedLead) {
+          setLeadId(selectedLead.id);
+        }
       } catch (error) {
         setFormError(getApiErrorMessage(error, 'Leads could not be loaded, so a follow-up cannot be created yet.'));
       } finally {
@@ -281,7 +299,7 @@ function FollowUpsPageContent() {
       }
     };
     void loadLeads();
-  }, []);
+  }, [requestedLeadId]);
 
   const groups = useMemo(() => {
     const now = new Date();

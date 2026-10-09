@@ -1,11 +1,11 @@
 # WhatsApp IP Agent — Project Handoff
 
 **Document purpose:** Living, durable context for any agent taking over this repository.
-**Last updated:** 2026-10-09 09:15 (+05:30)
+**Last updated:** 2026-10-09 12:43 (+05:30)
 **Repository:** `0xyusufz/whatsapp-ip-agent`
 **Current branch:** `main`
-**Current local HEAD:** `0ad4a1debb5f6fccd1823b01ebe3d5cfd0fc05f1` (`Complete AUD-008 n8n notification decision`)
-**Upstream tracking:** Local `origin/main` tracking ref is 11 commits behind this branch; it was not refreshed, so live remote state and push status are UNKNOWN.
+**Current local HEAD:** `9db0089f328d3497284137fed9e52c81634cb318` (`Reconcile stale project documentation`)
+**Upstream tracking:** The local `origin/main` tracking ref is 12 commits behind this branch. It was not refreshed; live remote state and push status are UNKNOWN.
 
 > This document describes the current repository and working-tree state. It is not permission to commit, push, deploy, modify production, or alter the database.
 
@@ -55,26 +55,31 @@ The most important current product rule is:
 
 ## 2. Exact Git state
 
-Git state at the start of this AUD-011 documentation reconciliation:
+Git state verified during AUD-012 follow-up verification:
 
 ```text
 branch: main
-HEAD: 0ad4a1debb5f6fccd1823b01ebe3d5cfd0fc05f1
-working tree: clean
-local branch: 11 commits ahead of local origin/main tracking ref
+HEAD: 9db0089f328d3497284137fed9e52c81634cb318 (Reconcile stale project documentation)
+working tree: AUD-012 source, test, tracker, and handoff changes are uncommitted and unstaged
+local branch: 12 commits ahead of local origin/main tracking ref
 ```
 
-The tracking ref was not refreshed. Whether these commits have been pushed to the live remote is UNKNOWN. The current AUD-011 documentation-only work modifies exactly:
+The tracking ref was not refreshed. Whether these commits have been pushed to the live remote is UNKNOWN. The current AUD-012 changes are limited to:
 
 ```text
+backend/src/services/adminLeadService.ts
+backend/test/admin.test.ts
+frontend/src/app/dashboard/follow-ups/page.tsx
+frontend/src/app/dashboard/leads/[id]/page.tsx
+frontend/src/app/dashboard/leads/page.tsx
+frontend/src/lib/dashboardDateRange.test.ts
+frontend/src/lib/dashboardDateRange.ts
+frontend/src/types/index.ts
 PROJECT_AUDIT_TRACKER.md
 PROJECT_HANDOFF.md
-CONVERSATION_CONTINUITY_AUDIT.md
-CONVERSATION_CONTINUITY_IMPLEMENTATION_PLAN.md
-docs/vps-phase10-pending.md
 ```
 
-There are no application, test, schema, migration, backup-script, or production-configuration changes. This documentation work is uncommitted and unstaged; no commit or push has been made.
+No Prisma schema, migration, backup, production configuration, questionnaire, WhatsApp provider, AI, n8n, or outbound-delivery files changed. No commit, push, or deployment was made.
 
 ## 3. Recent committed history
 
@@ -772,10 +777,10 @@ At the time of that earlier report, the observed failure was associated with asy
 
 ## 16. Immediate next work
 
-1. AUD-011 documentation reconciliation is implemented in the five files listed in §2; review the resulting diff. The tracker records AUD-011 as FIXED, with commit pending.
-2. AUD-010 remains OPEN and operationally deferred until access to the actual production VPS is available and its identity/deployment path can be confirmed.
-3. Once AUD-011 is closed under the project’s approval/commit process, proceed only with the next authorized audit task.
-4. Do not commit, push, deploy, or perform production operations without applicable authorization.
+1. AUD-012 is VERIFIED: full backend tests (227 passed, 0 failed, 0 skipped), backend build, Prisma validation, frontend production build, and `git diff --check` passed. Manual browser UI acceptance is recorded as passed based on the user's confirmation; it was not an automated browser test.
+2. The AUD-012 changes remain uncommitted and unstaged for the user's manual commit decision. Do not stage, commit, push, or deploy without authorization.
+3. AUD-010 remains OPEN and operationally deferred until access to the actual production VPS is available and its identity/deployment path can be confirmed.
+4. Do not deploy or perform production operations without applicable authorization.
 
 AUD-001 verification commands/results:
 
@@ -914,10 +919,10 @@ Do not add:
 ## 21. Commit/push/deploy policy
 
 Review the exact diff before any commit or push, and do so only with explicit
-authorization. The current AUD-011 documentation changes are uncommitted and
-unstaged. The local `origin/main` tracking ref is 11 commits behind local HEAD;
-because it was not refreshed, it does not establish the live remote state or
-whether commits were pushed.
+authorization. Current AUD-012 changes are uncommitted and unstaged. The local
+`origin/main` tracking ref is 12 commits behind local HEAD; because it was not
+refreshed, it does not establish the live remote state or whether commits were
+pushed.
 
 The full backend suite was intentionally not run for AUD-001 due to its database-reset behavior; do not state that it passed. The Evolution integration verification refers only to the controlled production test and does not complete Meta live verification.
 
@@ -933,7 +938,8 @@ Never deploy unreviewed or uncommitted source. Deploy only the exact reviewed co
 
 ```text
 [ ] Read this handoff and verify actual Git state before relying on its checkpoint.
-[ ] Review the five documentation-only AUD-011 changes; no application or schema files are in scope.
+[ ] Review the uncommitted AUD-012 diff; its automated checks and user-confirmed manual browser acceptance are recorded as passed.
+[ ] Decide manually whether/when to commit AUD-012; do not stage, commit, push, or deploy without authorization.
 [ ] Keep the current multi-Lead-per-Conversation behavior and AUD-007 regression intact.
 [ ] Keep AUD-010 OPEN/deferred until the actual production VPS and deployment path are confirmed and operational evidence is collected.
 [ ] Do not commit, push, deploy, or perform backup/restore operations without authorization.
@@ -941,13 +947,50 @@ Never deploy unreviewed or uncommitted source. Deploy only the exact reviewed co
 
 ## 23. Bottom line
 
-The local branch is `main` at `0ad4a1debb5f6fccd1823b01ebe3d5cfd0fc05f1`; its worktree was clean before this documentation task, and the current five-file AUD-011 documentation diff is uncommitted and unstaged. The branch is 11 commits ahead of the local `origin/main` tracking ref, which was not refreshed; push status is UNKNOWN.
+The local branch is `main` at `9db0089f328d3497284137fed9e52c81634cb318` (`Reconcile stale project documentation`). The working tree contains uncommitted, unstaged AUD-012 changes in the eight implementation/test files and two documentation files listed in §2. The branch is 12 commits ahead of the local `origin/main` tracking ref, which was not refreshed; push status is UNKNOWN.
 
-The tracker records AUD-001 through AUD-009 as VERIFIED. AUD-007’s committed automated simulator regression verifies two completed enquiry Leads on one Conversation and CRM retrieval; it is not live WhatsApp evidence. AUD-008 BEST-EFFORT is documented and committed. AUD-010 remains OPEN and deferred because the user currently lacks access to the actual production VPS and the previously inspected machine was not confirmed as production. The production deployment path, successful production backups/restores, active schedule/pruning, and measured RPO/RTO remain UNKNOWN; documented six-hour RPO and four-hour initial RTO are targets only.
+The tracker records AUD-001 through AUD-009 as VERIFIED, AUD-011 as FIXED in commit `9db0089`, and AUD-012 as VERIFIED. AUD-007’s committed automated simulator regression verifies two completed enquiry Leads on one Conversation and CRM retrieval; it is not live WhatsApp evidence. AUD-008 BEST-EFFORT is documented and committed. AUD-010 remains OPEN and deferred because access to the actual production VPS is unavailable and the previously inspected machine was not confirmed as production. The production deployment path, successful production backups/restores, active schedule/pruning, and measured RPO/RTO remain UNKNOWN; documented six-hour RPO and four-hour initial RTO are targets only.
 
-AUD-011 documentation reconciliation is implemented in the five allowed documentation files; the tracker records it as FIXED with commit pending. No application code, tests, schema, migrations, backup scripts, or production configuration were changed.
+AUD-012 implemented the CRM activity/follow-up summaries and Lead-specific follow-up scheduling selection without schema changes. Dashboard date-range tests passed 19/19; `cd backend && npm test` passed 227 tests (0 failed, 0 skipped); backend build, Prisma validation, frontend TypeScript, frontend production build, and `git diff --check` passed. The frontend build emitted a non-fatal warning that Next.js ignored `/Users/mdyusuffatah/package-lock.json` because it is outside the repository. Targeted lint passed for changed frontend files other than the follow-up page; its two findings were verified in the starting revision. Manual browser UI acceptance is recorded as PASS based on the user's confirmation, distinct from automated tests. The explanatory Dashboard paragraph was removed at the user's request; calculations, filters, and cards were not changed. AUD-012 is VERIFIED. Its changes remain uncommitted and unstaged for the user's manual commit decision; no push or deployment was made.
 
 ## 24. Change log
+
+### 2026-10-09 09:46 (+05:30) — AUD-012 CRM operational usability
+
+- Clarified the Dashboard date basis without changing KPI calculations, filters, or range behavior.
+- Added the paginated Lead API's latest CRM activity and earliest pending follow-up timestamps using batched aggregates; added scannable Lead-list columns and explicit empty values.
+- Surfaced the next pending reminder on Lead detail and added a scheduling link that preselects that Lead. The existing follow-up page supports the URL selection, including Leads outside its first 100 options, while ordinary navigation retains the existing default.
+- Added an Admin API regression for latest activity, earliest pending follow-up, missing activity/follow-up, and terminal follow-ups; added a frontend navigation/selection regression. No schema, migration, questionnaire, provider, AI, n8n, or outbound changes.
+- Dashboard date-range tests passed 19/19; backend build and Prisma validation passed; frontend TypeScript passed. The backend API tests could not start because the reset utility could not reach its explicitly guarded test database at `localhost:5433`. Targeted ESLint passed for changed frontend files except the follow-up page, which has two lint findings verified in the starting revision. Both Next.js build modes stalled before producing a result. Browser/UI behavior is NOT VERIFIED because the local preview was unavailable.
+- Updated the tracker and handoff. All AUD-012 changes remain uncommitted and unstaged; no commit, push, or deployment.
+- This was the verification result at that checkpoint; the full backend suite subsequently passed as recorded in the 10:29 follow-up below.
+
+### 2026-10-09 — AUD-012 verification follow-up
+
+- Extended the Admin API regression with filtered two-page Lead-list assertions. At this checkpoint the backend API test was NOT RUN because the guarded test database at `localhost:5433` was unavailable; a read-only connection to `5432` failed authentication and was not used, and Docker was unavailable.
+- Reran Dashboard date-range tests (19/19) and the frontend TypeScript check successfully. The full backend suite was run later and passed, as recorded below.
+- Investigated the stalled webpack build. Sampling showed the task's build process enumerating the pre-existing `frontend/.next/standalone/node_modules` for over five minutes. The cause remains UNKNOWN; the task build was stopped without modifying Next config, dependencies, or the standalone output.
+- Browser/UI verification remains NOT VERIFIED. AUD-012 remains OPEN; changes remain uncommitted and unpushed.
+
+### 2026-10-09 10:29 (+05:30) — AUD-012 backend test evidence and UI/build status
+
+- Reconciled the tracker and current handoff with the subsequent full backend run: `cd backend && npm test` passed 227 tests, 0 failed, 0 skipped, exit code 0. This sequential suite included the AUD-012 Admin API activity, follow-up, missing-value, and filtered-pagination regressions.
+- The local browser preview at `https://localhost:3000/login` was unreachable (connection refused); no backend development listener was running. No credentials were invented or read out. Dashboard, Lead-list, Lead-detail, and follow-up-page browser checks are therefore NOT VERIFIED.
+- A later `cd frontend && npm run build` completed successfully, including compilation, TypeScript, static page generation, and optimization. It logged a non-fatal warning about an ignored parent-directory package lock. Earlier stalled build attempts remain historical; their root cause remains UNKNOWN.
+- AUD-012 remains OPEN. No source code, tests, schema, migrations, configuration, database, or Git history were modified for this evidence reconciliation; no commit, push, or deployment was made.
+
+### 2026-10-09 — AUD-012 production build and browser availability
+
+- Ran `cd frontend && npm run build`; exit code 0. Next.js 16.3.6 compiled successfully, finished TypeScript, generated all 10 static pages, and finalized route optimization. Warning: Next.js ignored `/Users/mdyusuffatah/package-lock.json` outside the repository.
+- Browser verification remained unavailable: `https://localhost:3000/login` refused the connection, no frontend or backend development process was listening, and no authenticated browser session was available. Dashboard, Lead list, Lead detail, first-page and out-of-first-100 follow-up selection, ordinary follow-up navigation, and follow-up operation checks are all NOT VERIFIED.
+- The build did not run database commands. AUD-012 remains OPEN pending authenticated browser/UI verification; no commit, push, or deployment occurred.
+
+### 2026-10-09 12:43 (+05:30) — AUD-012 verification reconciliation
+
+- Marked AUD-012 VERIFIED after the user confirmed manual browser acceptance. This manual evidence is distinct from the automated test suite; no automated browser test is claimed.
+- Recorded successful validation: `cd backend && npm test` (227 passed, 0 failed, 0 skipped), `cd backend && npm run build`, `cd backend && npx prisma validate --schema src/prisma/schema.prisma`, `cd frontend && npm run build`, and `git diff --check`.
+- Dashboard explanatory copy was removed at the user's request; the current dashboard page has no AUD-012 diff, and no dashboard calculations, filters, or cards were changed.
+- Current local HEAD remains `9db0089f328d3497284137fed9e52c81634cb318`; the AUD-012 implementation and documentation remain uncommitted and unstaged for the user's manual review. No commit, push, or deployment occurred.
 
 ### 2026-10-09 09:15 (+05:30) — AUD-011 documentation reconciliation
 

@@ -10,6 +10,8 @@ export interface Lead {
   preferredComm: string;
   phoneCallTime?: string | null;
   createdAt: string;
+  lastActivityAt?: string | null;
+  nextFollowUpAt?: string | null;
   answers?: unknown;
   decodedAnswers?: {
     questionId: string;

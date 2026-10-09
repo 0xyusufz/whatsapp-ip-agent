@@ -210,8 +210,34 @@ export class AdminLeadService {
       prisma.lead.count({ where })
     ]);
 
+    const leadIds = leads.map(lead => lead.id);
+    const [latestActivities, nextFollowUps] = leadIds.length
+      ? await Promise.all([
+          prisma.activity.groupBy({
+            by: ['leadId'],
+            where: { leadId: { in: leadIds } },
+            _max: { createdAt: true }
+          }),
+          prisma.followUp.groupBy({
+            by: ['leadId'],
+            where: { leadId: { in: leadIds }, status: 'PENDING' },
+            _min: { scheduledAt: true }
+          })
+        ])
+      : [[], []];
+    const latestActivityByLead = new Map(
+      latestActivities.map(activity => [activity.leadId, activity._max.createdAt])
+    );
+    const nextFollowUpByLead = new Map(
+      nextFollowUps.map(followUp => [followUp.leadId, followUp._min.scheduledAt])
+    );
+
     return {
-      leads,
+      leads: leads.map(lead => ({
+        ...lead,
+        lastActivityAt: latestActivityByLead.get(lead.id) ?? null,
+        nextFollowUpAt: nextFollowUpByLead.get(lead.id) ?? null
+      })),
       pagination: {
         page,
         limit,
