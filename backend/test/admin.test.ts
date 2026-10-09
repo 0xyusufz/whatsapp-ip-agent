@@ -1336,7 +1336,13 @@ test.describe('Admin API', () => {
       payload: { scheduledAt: future, note: 'Send revised proposal' }
     });
     assert.strictEqual(rescheduled.statusCode, 200);
-    assert.strictEqual(JSON.parse(rescheduled.payload).followUp.note, 'Send revised proposal');
+    const rescheduledFollowUp = JSON.parse(rescheduled.payload).followUp;
+    assert.strictEqual(rescheduledFollowUp.note, 'Send revised proposal');
+    assert.strictEqual(new Date(rescheduledFollowUp.scheduledAt).toISOString(), future);
+    const persistedReschedule = await prisma.followUp.findUniqueOrThrow({
+      where: { id: overdueFollowUp.id }
+    });
+    assert.strictEqual(persistedReschedule.scheduledAt.toISOString(), future);
     const rescheduledActivity = await prisma.activity.findFirst({
       where: { leadId: lead.id, type: 'FOLLOW_UP_RESCHEDULED' },
       orderBy: { createdAt: 'desc' }

@@ -8,6 +8,7 @@ import { formatPhoneDisplay } from '@/lib/formatters';
 import CustomSelect, { SelectOption } from '@/components/CustomSelect';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { dashboardNavigationHref, parseDashboardRange } from '@/lib/dashboardDateRange';
+import { formatIstDateTime } from '@/lib/followUpDateTime';
 
 const statusOptions: SelectOption[] = [
   { value: 'NEW', label: 'New Lead' },
@@ -41,6 +42,14 @@ function formatDate(iso?: string | null): string {
       hour: 'numeric',
       minute: '2-digit'
     });
+  } catch {
+    return iso;
+  }
+}
+
+function formatFollowUpDate(iso: string): string {
+  try {
+    return formatIstDateTime(iso);
   } catch {
     return iso;
   }
@@ -545,7 +554,7 @@ function LeadDetailContent({ params }: { params: Promise<{ id: string }> }) {
               <div className="formal-empty-box error-text">{followUpsError}</div>
             ) : nextFollowUp ? (
               <div className="formal-followup-item">
-                <span className="formal-followup-date">{formatDate(nextFollowUp.scheduledAt)}</span>
+                <span className="formal-followup-date">{formatFollowUpDate(nextFollowUp.scheduledAt)}</span>
                 <p className="formal-followup-note">{nextFollowUp.note}</p>
               </div>
             ) : (
@@ -588,7 +597,7 @@ function LeadDetailContent({ params }: { params: Promise<{ id: string }> }) {
                 {followUps.map(fu => (
                   <div className="formal-followup-item" key={fu.id}>
                     <div className="formal-followup-top">
-                      <span className="formal-followup-date">{formatDate(fu.scheduledAt)}</span>
+                      <span className="formal-followup-date">{formatFollowUpDate(fu.scheduledAt)}</span>
                       <span className={`formal-status-tag status-${fu.status.toLowerCase()}`}>
                         {fu.status}
                       </span>

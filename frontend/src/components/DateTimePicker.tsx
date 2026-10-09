@@ -1,9 +1,15 @@
 'use client';
 
 import React, { useState, useEffect, useRef } from 'react';
+import {
+  formatIstDateTime,
+  istWallClockCalendarDate,
+  instantToIstWallClock,
+  istWallClockToISOString
+} from '@/lib/followUpDateTime';
 
 interface DateTimePickerProps {
-  value: string; // e.g. "2026-10-07T18:10" or "2026-10-07T18:10:00"
+  value: string; // IST wall-clock date and time
   onChange: (value: string) => void;
   placeholder?: string;
   className?: string;
@@ -27,19 +33,20 @@ export default function DateTimePicker({
   const [isOpen, setIsOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  // Parse initial value or default to now
-  const initialDate = value ? new Date(value) : new Date();
-  const validInitial = !isNaN(initialDate.getTime()) ? initialDate : new Date();
+  const initialTodayWallClock = instantToIstWallClock(new Date()) || '';
+  const defaultDate = istWallClockCalendarDate(initialTodayWallClock) || new Date(Number.NaN);
+  const initialDate = value ? istWallClockCalendarDate(value) : null;
+  const validInitial = initialDate || defaultDate;
 
-  const [currentYear, setCurrentYear] = useState(validInitial.getFullYear());
-  const [currentMonth, setCurrentMonth] = useState(validInitial.getMonth());
-  const [selectedDay, setSelectedDay] = useState<number | null>(value ? validInitial.getDate() : null);
+  const [currentYear, setCurrentYear] = useState(validInitial.getUTCFullYear());
+  const [currentMonth, setCurrentMonth] = useState(validInitial.getUTCMonth());
+  const [selectedDay, setSelectedDay] = useState<number | null>(initialDate?.getUTCDate() ?? null);
 
   // Time state (12-hour format for intuitive UX)
-  const initHours24 = validInitial.getHours();
+  const initHours24 = validInitial.getUTCHours();
   const initAmPm = initHours24 >= 12 ? 'PM' : 'AM';
   const initHours12 = initHours24 % 12 === 0 ? 12 : initHours24 % 12;
-  const initMinutes = validInitial.getMinutes();
+  const initMinutes = validInitial.getUTCMinutes();
 
   const [hour12, setHour12] = useState(initHours12);
   const [minute, setMinute] = useState(Math.round(initMinutes / 5) * 5 % 60);
@@ -48,15 +55,15 @@ export default function DateTimePicker({
   // Sync state if external value changes
   useEffect(() => {
     if (value) {
-      const parsed = new Date(value);
-      if (!isNaN(parsed.getTime())) {
-        setCurrentYear(parsed.getFullYear());
-        setCurrentMonth(parsed.getMonth());
-        setSelectedDay(parsed.getDate());
-        const h24 = parsed.getHours();
+      const parsed = istWallClockCalendarDate(value);
+      if (parsed) {
+        setCurrentYear(parsed.getUTCFullYear());
+        setCurrentMonth(parsed.getUTCMonth());
+        setSelectedDay(parsed.getUTCDate());
+        const h24 = parsed.getUTCHours();
         setAmpm(h24 >= 12 ? 'PM' : 'AM');
         setHour12(h24 % 12 === 0 ? 12 : h24 % 12);
-        setMinute(parsed.getMinutes());
+        setMinute(parsed.getUTCMinutes());
       }
     }
   }, [value]);
@@ -130,28 +137,20 @@ export default function DateTimePicker({
   };
 
   // Calendar math
-  const daysInMonth = new Date(currentYear, currentMonth + 1, 0).getDate();
-  const firstDayOfWeek = new Date(currentYear, currentMonth, 1).getDay();
+  const daysInMonth = new Date(Date.UTC(currentYear, currentMonth + 1, 0)).getUTCDate();
+  const firstDayOfWeek = new Date(Date.UTC(currentYear, currentMonth, 1)).getUTCDay();
 
   // Formatting display text
   const formatDisplay = () => {
     if (!value) return '';
-    const date = new Date(value);
-    if (isNaN(date.getTime())) return value;
-
-    const day = date.getDate().toString().padStart(2, '0');
-    const month = MONTH_NAMES[date.getMonth()].slice(0, 3);
-    const year = date.getFullYear();
-
-    const hours = date.getHours();
-    const mins = date.getMinutes().toString().padStart(2, '0');
-    const ampmStr = hours >= 12 ? 'PM' : 'AM';
-    const h12Str = (hours % 12 === 0 ? 12 : hours % 12).toString().padStart(2, '0');
-
-    return `${day} ${month} ${year}, ${h12Str}:${mins} ${ampmStr}`;
+    const instant = istWallClockToISOString(value);
+    return instant ? formatIstDateTime(instant) : value;
   };
 
   const displayText = formatDisplay();
+  const selectedDate = value ? istWallClockCalendarDate(value) : null;
+  const todayWallClock = instantToIstWallClock(new Date());
+  const today = todayWallClock ? istWallClockCalendarDate(todayWallClock) : null;
 
   return (
     <div className={`dt-picker-container ${className}`} ref={containerRef}>
@@ -189,6 +188,7 @@ export default function DateTimePicker({
           </svg>
         </div>
       </button>
+      <span className="dt-timezone-label">India Standard Time (IST, UTC+05:30)</span>
 
       {/* Floating Modern Popover */}
       {isOpen && (
@@ -226,9 +226,11 @@ export default function DateTimePicker({
             {Array.from({ length: daysInMonth }).map((_, i) => {
               const day = i + 1;
               const isSelected = selectedDay === day &&
-                (value ? new Date(value).getMonth() === currentMonth && new Date(value).getFullYear() === currentYear : false);
-              const now = new Date();
-              const isToday = now.getDate() === day && now.getMonth() === currentMonth && now.getFullYear() === currentYear;
+                (selectedDate ? selectedDate.getUTCMonth() === currentMonth && selectedDate.getUTCFullYear() === currentYear : false);
+              const isToday = today !== null &&
+                today.getUTCDate() === day &&
+                today.getUTCMonth() === currentMonth &&
+                today.getUTCFullYear() === currentYear;
 
               return (
                 <button
@@ -305,7 +307,14 @@ export default function DateTimePicker({
               className="dt-btn-apply"
               onClick={() => {
                 if (!selectedDay) {
-                  handleSelectDay(new Date().getDate());
+                  const todayParts = todayWallClock?.slice(0, 10).split('-').map(Number);
+                  if (todayParts) {
+                    const [year, month, day] = todayParts;
+                    setCurrentYear(year);
+                    setCurrentMonth(month - 1);
+                    setSelectedDay(day);
+                    emitDate(year, month - 1, day, hour12, minute, ampm);
+                  }
                 }
                 setIsOpen(false);
               }}

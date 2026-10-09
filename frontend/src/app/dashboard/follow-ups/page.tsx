@@ -10,6 +10,7 @@ import CustomSelect from '@/components/CustomSelect';
 import DatePicker from '@/components/DatePicker';
 import { useDashboardDateFilter } from '@/hooks/useDashboardDateFilter';
 import { formatBusinessDateTime, getBusinessDayBounds, getFollowUpLeadId, getFollowUpLeadSelection, isSameBusinessDay } from '@/lib/dashboardDateRange';
+import { instantToIstWallClock, istWallClockToISOString } from '@/lib/followUpDateTime';
 
 function getInitials(name: string) {
   const clean = name.replace(/^(Dr\.|Mr\.|Ms\.|Mrs\.|Prof\.)\s*/i, '').trim();
@@ -44,7 +45,8 @@ function FollowUpCard({
   onReschedule: (id: string, scheduledAt: string, note: string) => void;
 }) {
   const [isEditing, setIsEditing] = useState(false);
-  const [date, setDate] = useState(followUp.scheduledAt.slice(0, 16));
+  const [date, setDate] = useState(instantToIstWallClock(followUp.scheduledAt) || '');
+  const [dateError, setDateError] = useState('');
   const [note, setNote] = useState(followUp.note);
 
   const isPending = followUp.status === 'PENDING';
@@ -53,12 +55,19 @@ function FollowUpCard({
 
   const handleSave = () => {
     if (!date || !note.trim()) return;
-    onReschedule(followUp.id, new Date(date).toISOString(), note.trim());
+    const scheduledAt = istWallClockToISOString(date, followUp.scheduledAt);
+    if (!scheduledAt) {
+      setDateError('Select a valid date and time in India Standard Time.');
+      return;
+    }
+    onReschedule(followUp.id, scheduledAt, note.trim());
     setIsEditing(false);
+    setDateError('');
   };
 
   const handleDiscard = () => {
-    setDate(followUp.scheduledAt.slice(0, 16));
+    setDate(instantToIstWallClock(followUp.scheduledAt) || '');
+    setDateError('');
     setNote(followUp.note);
     setIsEditing(false);
   };
@@ -187,9 +196,13 @@ function FollowUpCard({
             <label>New date & time</label>
             <DateTimePicker
               value={date}
-              onChange={val => setDate(val)}
+              onChange={val => {
+                setDate(val);
+                setDateError('');
+              }}
               placeholder="Select new date & time"
             />
+            {dateError && <p className="error-text" role="alert">{dateError}</p>}
           </div>
           <div className="reschedule-field">
             <label>Updated task note</label>
@@ -315,10 +328,15 @@ function FollowUpsPageContent() {
   const createFollowUp = async (event: FormEvent) => {
     event.preventDefault();
     setFormError('');
+    const scheduledAtInstant = istWallClockToISOString(scheduledAt);
+    if (!scheduledAtInstant) {
+      setFormError('Select a valid date and time in India Standard Time.');
+      return;
+    }
     try {
       await fetchApi('/admin/follow-ups', {
         method: 'POST',
-        body: JSON.stringify({ leadId, scheduledAt: new Date(scheduledAt).toISOString(), note })
+        body: JSON.stringify({ leadId, scheduledAt: scheduledAtInstant, note })
       });
       await load();
       setScheduledAt('');

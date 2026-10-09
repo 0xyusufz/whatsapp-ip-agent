@@ -1,11 +1,11 @@
 # WhatsApp IP Agent — Project Handoff
 
 **Document purpose:** Living, durable context for any agent taking over this repository.
-**Last updated:** 2026-10-09 12:43 (+05:30)
+**Last updated:** 2026-10-09 21:07 (+05:30)
 **Repository:** `0xyusufz/whatsapp-ip-agent`
 **Current branch:** `main`
-**Current local HEAD:** `9db0089f328d3497284137fed9e52c81634cb318` (`Reconcile stale project documentation`)
-**Upstream tracking:** The local `origin/main` tracking ref is 12 commits behind this branch. It was not refreshed; live remote state and push status are UNKNOWN.
+**Current local HEAD:** `7bd049e5c1fe0e5faf78beff81e7c226013f7953` (`Complete AUD-012 CRM operational usability`)
+**Upstream tracking:** The local tracking ref was not refreshed during AUD-013; live remote state and push status are UNKNOWN.
 
 > This document describes the current repository and working-tree state. It is not permission to commit, push, deploy, modify production, or alter the database.
 
@@ -55,31 +55,32 @@ The most important current product rule is:
 
 ## 2. Exact Git state
 
-Git state verified during AUD-012 follow-up verification:
+Git state verified during AUD-013 implementation:
 
 ```text
 branch: main
-HEAD: 9db0089f328d3497284137fed9e52c81634cb318 (Reconcile stale project documentation)
-working tree: AUD-012 source, test, tracker, and handoff changes are uncommitted and unstaged
-local branch: 12 commits ahead of local origin/main tracking ref
+HEAD: 7bd049e5c1fe0e5faf78beff81e7c226013f7953 (Complete AUD-012 CRM operational usability)
+working tree: AUD-013 implementation, tests, tracker, and handoff changes are uncommitted and unstaged
+upstream tracking: not refreshed; live remote state and push status are UNKNOWN
 ```
 
-The tracking ref was not refreshed. Whether these commits have been pushed to the live remote is UNKNOWN. The current AUD-012 changes are limited to:
+The AUD-012 implementation is committed at the HEAD above. AUD-013 implementation and verification changes remain intact. AUD-014 is OPEN and has no implementation changes in the working tree. Current uncommitted AUD-013 files include:
 
 ```text
-backend/src/services/adminLeadService.ts
 backend/test/admin.test.ts
 frontend/src/app/dashboard/follow-ups/page.tsx
 frontend/src/app/dashboard/leads/[id]/page.tsx
-frontend/src/app/dashboard/leads/page.tsx
+frontend/src/app/globals.css
+frontend/src/components/DateTimePicker.tsx
 frontend/src/lib/dashboardDateRange.test.ts
 frontend/src/lib/dashboardDateRange.ts
-frontend/src/types/index.ts
+frontend/src/lib/followUpDateTime.test.ts
+frontend/src/lib/followUpDateTime.ts
 PROJECT_AUDIT_TRACKER.md
 PROJECT_HANDOFF.md
 ```
 
-No Prisma schema, migration, backup, production configuration, questionnaire, WhatsApp provider, AI, n8n, or outbound-delivery files changed. No commit, push, or deployment was made.
+The `backend/test/admin.test.ts` and Lead-detail page contain AUD-013 changes only; their AUD-014 hunks were removed. No database migration, Docker/container, or production operation was performed during the AUD-014 cleanup. AUD-013 remains uncommitted and unstaged; no commit, push, or deployment was made.
 
 ## 3. Recent committed history
 
@@ -777,10 +778,11 @@ At the time of that earlier report, the observed failure was associated with asy
 
 ## 16. Immediate next work
 
-1. AUD-012 is VERIFIED: full backend tests (227 passed, 0 failed, 0 skipped), backend build, Prisma validation, frontend production build, and `git diff --check` passed. Manual browser UI acceptance is recorded as passed based on the user's confirmation; it was not an automated browser test.
-2. The AUD-012 changes remain uncommitted and unstaged for the user's manual commit decision. Do not stage, commit, push, or deploy without authorization.
-3. AUD-010 remains OPEN and operationally deferred until access to the actual production VPS is available and its identity/deployment path can be confirmed.
-4. Do not deploy or perform production operations without applicable authorization.
+1. AUD-012 is VERIFIED and committed at `7bd049e5c1fe0e5faf78beff81e7c226013f7953`; its backend, build, Prisma, frontend build, and user-confirmed manual browser evidence are recorded above.
+2. AUD-013 implementation and focused regressions are complete. Frontend tests passed 24/24 in both `America/Los_Angeles` and UTC; the guarded Admin API suite passed 29/29; backend and frontend production builds and `git diff --check` passed.
+3. AUD-013 is VERIFIED. The user manually tested the updated Docker-based UI and confirmed it works correctly; this is user-confirmed manual evidence, not an automated browser test.
+4. AUD-013 changes are uncommitted and unstaged. Do not stage, commit, push, or deploy without authorization. AUD-010 remains OPEN and operationally deferred pending access to the confirmed production VPS.
+5. Do not deploy or perform production operations without applicable authorization.
 
 AUD-001 verification commands/results:
 
@@ -813,6 +815,7 @@ CRM capability status:
 
 - Phase 2 Lead Status: implemented, migrated, tested, and locally Docker-verified.
 - Phase 3 Follow-ups: implemented, migrated to local Docker/test databases, focused-tested, and locally Docker-verified.
+- AUD-013 follow-up timezone handling: implemented and verified by focused automated tests/builds and user-confirmed manual Docker UI testing; see §24. Its changes remain uncommitted.
 - Lead Status and Follow-up Status remain independent.
 
 ## 18. Phase 10 operational status
@@ -919,10 +922,11 @@ Do not add:
 ## 21. Commit/push/deploy policy
 
 Review the exact diff before any commit or push, and do so only with explicit
-authorization. Current AUD-012 changes are uncommitted and unstaged. The local
-`origin/main` tracking ref is 12 commits behind local HEAD; because it was not
-refreshed, it does not establish the live remote state or whether commits were
-pushed.
+authorization. AUD-012 is committed at `7bd049e5c1fe0e5faf78beff81e7c226013f7953`;
+AUD-013 implementation, tests, and documentation changes are currently
+uncommitted and unstaged. AUD-014 remains OPEN with no implementation changes.
+The local `origin/main` tracking ref was not refreshed during AUD-013, so live
+remote state and push status are UNKNOWN.
 
 The full backend suite was intentionally not run for AUD-001 due to its database-reset behavior; do not state that it passed. The Evolution integration verification refers only to the controlled production test and does not complete Meta live verification.
 
@@ -938,22 +942,48 @@ Never deploy unreviewed or uncommitted source. Deploy only the exact reviewed co
 
 ```text
 [ ] Read this handoff and verify actual Git state before relying on its checkpoint.
-[ ] Review the uncommitted AUD-012 diff; its automated checks and user-confirmed manual browser acceptance are recorded as passed.
-[ ] Decide manually whether/when to commit AUD-012; do not stage, commit, push, or deploy without authorization.
+[ ] Review the uncommitted AUD-013 implementation, tests, and documentation diff.
+[x] AUD-013 is VERIFIED based on recorded automated checks and user-confirmed manual Docker UI verification; no automated browser test is claimed.
+[ ] Resume the AUD-014 review/plan before authorizing any implementation.
+[ ] Preserve AUD-012 commit 7bd049e5c1fe0e5faf78beff81e7c226013f7953.
 [ ] Keep the current multi-Lead-per-Conversation behavior and AUD-007 regression intact.
 [ ] Keep AUD-010 OPEN/deferred until the actual production VPS and deployment path are confirmed and operational evidence is collected.
-[ ] Do not commit, push, deploy, or perform backup/restore operations without authorization.
+[ ] Do not commit, push, deploy, or perform production backup/restore operations without authorization.
 ```
 
 ## 23. Bottom line
 
-The local branch is `main` at `9db0089f328d3497284137fed9e52c81634cb318` (`Reconcile stale project documentation`). The working tree contains uncommitted, unstaged AUD-012 changes in the eight implementation/test files and two documentation files listed in §2. The branch is 12 commits ahead of the local `origin/main` tracking ref, which was not refreshed; push status is UNKNOWN.
+The local branch is `main` at `7bd049e5c1fe0e5faf78beff81e7c226013f7953` (`Complete AUD-012 CRM operational usability`). AUD-012 is committed. The working tree contains uncommitted, unstaged AUD-013 changes listed in §2. AUD-014 is OPEN and its provenance implementation attempt has been removed. The local tracking ref was not refreshed; live remote state and push status are UNKNOWN.
 
 The tracker records AUD-001 through AUD-009 as VERIFIED, AUD-011 as FIXED in commit `9db0089`, and AUD-012 as VERIFIED. AUD-007’s committed automated simulator regression verifies two completed enquiry Leads on one Conversation and CRM retrieval; it is not live WhatsApp evidence. AUD-008 BEST-EFFORT is documented and committed. AUD-010 remains OPEN and deferred because access to the actual production VPS is unavailable and the previously inspected machine was not confirmed as production. The production deployment path, successful production backups/restores, active schedule/pruning, and measured RPO/RTO remain UNKNOWN; documented six-hour RPO and four-hour initial RTO are targets only.
 
-AUD-012 implemented the CRM activity/follow-up summaries and Lead-specific follow-up scheduling selection without schema changes. Dashboard date-range tests passed 19/19; `cd backend && npm test` passed 227 tests (0 failed, 0 skipped); backend build, Prisma validation, frontend TypeScript, frontend production build, and `git diff --check` passed. The frontend build emitted a non-fatal warning that Next.js ignored `/Users/mdyusuffatah/package-lock.json` because it is outside the repository. Targeted lint passed for changed frontend files other than the follow-up page; its two findings were verified in the starting revision. Manual browser UI acceptance is recorded as PASS based on the user's confirmation, distinct from automated tests. The explanatory Dashboard paragraph was removed at the user's request; calculations, filters, and cards were not changed. AUD-012 is VERIFIED. Its changes remain uncommitted and unstaged for the user's manual commit decision; no push or deployment was made.
+AUD-012 implemented the CRM activity/follow-up summaries and Lead-specific follow-up scheduling selection without schema changes. Dashboard date-range tests passed 19/19; `cd backend && npm test` passed 227 tests (0 failed, 0 skipped); backend build, Prisma validation, frontend TypeScript, frontend production build, and `git diff --check` passed. The frontend build emitted a non-fatal warning that Next.js ignored `/Users/mdyusuffatah/package-lock.json` because it is outside the repository. Targeted lint passed for changed frontend files other than the follow-up page; its two findings were verified in the starting revision. Manual browser UI acceptance is recorded as PASS based on the user's confirmation, distinct from automated tests. The explanatory Dashboard paragraph was removed at the user's request; calculations, filters, and cards were not changed. AUD-012 is VERIFIED and committed at `7bd049e5c1fe0e5faf78beff81e7c226013f7953`. No AUD-013 commit or deployment was made; live push status remains UNKNOWN.
+
+AUD-013 implements timezone-explicit Asia/Kolkata follow-up scheduling, picker display, card/detail formatting, and unchanged reschedule preservation without schema or dependency changes. The date/time and dashboard-range tests passed 24/24 under both `TZ=America/Los_Angeles` and `TZ=UTC`; the guarded Admin API suite passed 29/29, including exact response and persisted reschedule instants. Backend and frontend builds and `git diff --check` passed. The frontend build warning about an ignored parent-directory `package-lock.json` is non-fatal. The user manually tested the updated Docker-based UI and confirmed that it works correctly. This is user-confirmed manual verification; no automated browser test is claimed. AUD-013 is VERIFIED. Its source, test, and documentation changes remain uncommitted and unstaged. Only the dedicated test database was reset and used by the focused Admin API suite; no production data or schema was changed.
+
+AUD-014 — WhatsApp phone normalization review — is OPEN. No provenance implementation is present in the current working tree. Any future implementation requires review and authorization; do not infer country or rewrite stored numbers without a product decision.
 
 ## 24. Change log
+
+### 2026-10-09 — AUD-014 implementation cleanup
+
+- Abandoned the uncommitted Evolution identity provenance implementation at the user's direction. Removed its source, tests, dependency additions, and unapplied migration; restored mixed files to retain their AUD-013 changes only.
+- Restored AUD-014 to OPEN. No migration, database, Docker/container, or production operation was performed. AUD-013 changes and verification evidence remain intact and uncommitted.
+
+### 2026-10-09 15:16 (+05:30) — AUD-013 follow-up timezone implementation
+
+- Made the picker operate on explicit IST wall-clock values, use UTC-based calendar calculations, display `India Standard Time (IST, UTC+05:30)`, and reject invalid calendar values without JavaScript date normalization.
+- Added a shared conversion/formatting utility. Follow-up creation converts IST to UTC explicitly; unchanged rescheduling retains the exact original ISO instant, including seconds and milliseconds. Follow-up cards and both Lead-detail follow-up timestamps display explicit IST.
+- Preserved instant-based overdue/upcoming comparisons, Kolkata business-day boundaries, API contracts, and the Prisma schema. Extended the Admin API reschedule regression to check response and persisted instants.
+- Frontend date/time and dashboard-range tests passed 24/24 under `America/Los_Angeles` and UTC. The guarded Admin API suite passed 29/29 against `whatsapp_agent_test`; backend and frontend production builds and `git diff --check` passed. Next.js reported a non-fatal ignored parent-directory package-lock warning.
+- At this implementation checkpoint, authenticated browser verification was NOT VERIFIED because the shared browser canvas was blank. This was superseded by the user's subsequent manual Docker UI verification recorded below.
+- No commit, push, deployment, production database change, schema change, or dependency change. The focused Admin API test reset/recreated records only in the dedicated test database.
+
+### 2026-10-09 15:51 (+05:30) — AUD-013 manual verification
+
+- The user manually tested the updated Docker-based UI and confirmed that it works correctly. Recorded as user-confirmed manual verification; no automated browser test is claimed.
+- Marked AUD-013 VERIFIED. Automated evidence remains: focused frontend suites passed 24/24 under both `TZ=America/Los_Angeles` and `TZ=UTC`; the guarded Admin API suite passed 29/29; backend and frontend production builds passed; `git diff --check` passed.
+- AUD-013 implementation and documentation remain uncommitted and unstaged. No commit, push, deployment, or production database operation occurred.
 
 ### 2026-10-09 09:46 (+05:30) — AUD-012 CRM operational usability
 

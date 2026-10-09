@@ -1,3 +1,5 @@
+import { FOLLOW_UP_TIME_ZONE } from './followUpDateTime';
+
 export const DASHBOARD_RANGES = [
   'current_month',
   'last_30_days',
@@ -205,7 +207,7 @@ export function getCustomDateBounds(dateFrom: string, dateTo: string): DateBound
 
 export function getBusinessDayBounds(now: Date): DateBounds {
   const parts = new Intl.DateTimeFormat('en', {
-    timeZone: 'Asia/Kolkata',
+    timeZone: FOLLOW_UP_TIME_ZONE,
     year: 'numeric',
     month: 'numeric',
     day: 'numeric'
@@ -222,7 +224,7 @@ export function getBusinessDayBounds(now: Date): DateBounds {
 
 export function getBusinessDateKey(date: Date | string): string {
   const parts = new Intl.DateTimeFormat('en', {
-    timeZone: 'Asia/Kolkata',
+    timeZone: FOLLOW_UP_TIME_ZONE,
     year: 'numeric',
     month: '2-digit',
     day: '2-digit'
@@ -239,18 +241,19 @@ export function isSameBusinessDay(first: Date | string, second: Date | string): 
 export function formatBusinessDateTime(date: Date | string, now: Date): string {
   const value = typeof date === 'string' ? new Date(date) : date;
   const time = new Intl.DateTimeFormat('en', {
-    timeZone: 'Asia/Kolkata',
+    timeZone: FOLLOW_UP_TIME_ZONE,
     hour: 'numeric',
     minute: '2-digit'
   }).format(value);
-  if (isSameBusinessDay(value, now)) return `Today · ${time}`;
-  return new Intl.DateTimeFormat('en', {
-    timeZone: 'Asia/Kolkata',
+  if (isSameBusinessDay(value, now)) return `Today · ${time} IST`;
+  const formattedDate = new Intl.DateTimeFormat('en', {
+    timeZone: FOLLOW_UP_TIME_ZONE,
     month: 'short',
     day: 'numeric',
     hour: 'numeric',
     minute: '2-digit'
   }).format(value);
+  return `${formattedDate} IST`;
 }
 
 function parseBound(value: string | null): string | undefined | null {

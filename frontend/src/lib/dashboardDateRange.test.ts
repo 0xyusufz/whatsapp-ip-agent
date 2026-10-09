@@ -82,8 +82,8 @@ test('follow-up day grouping and labels use the Asia/Kolkata calendar date', () 
 
   assert.strictEqual(isSameBusinessDay(justBeforeKolkataMidnight, now), false);
   assert.strictEqual(isSameBusinessDay(justAfterKolkataMidnight, now), true);
-  assert.strictEqual(formatBusinessDateTime(justBeforeKolkataMidnight, now), 'Oct 7, 11:59 PM');
-  assert.strictEqual(formatBusinessDateTime(justAfterKolkataMidnight, now), 'Today · 12:02 AM');
+  assert.strictEqual(formatBusinessDateTime(justBeforeKolkataMidnight, now), 'Oct 7, 11:59 PM IST');
+  assert.strictEqual(formatBusinessDateTime(justAfterKolkataMidnight, now), 'Today · 12:02 AM IST');
 });
 
 test('explicit page bounds override the dashboard range and clearing them restores its default', () => {

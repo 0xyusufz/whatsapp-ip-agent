@@ -185,16 +185,21 @@ Use only these statuses:
 - **Build and validation:** Backend production build (`cd backend && npm run build`) passed. Prisma validation (`cd backend && npx prisma validate --schema src/prisma/schema.prisma`) passed. Frontend production build (`cd frontend && npm run build`) passed, including compilation, TypeScript, static page generation, and optimization; Next.js emitted a non-fatal warning that it ignored `/Users/mdyusuffatah/package-lock.json` because it is outside the repository. `git diff --check` passed. Targeted ESLint passed for changed frontend files except the follow-up page; its two findings (`Date.now()` during render and synchronous state update through the existing loading effect) were verified in the starting revision.
 - **Manual browser verification:** PASS, based on the user's confirmation that AUD-012 was manually verified in the browser. This is manual acceptance evidence, not an automated browser test.
 - **Files:** `backend/src/services/adminLeadService.ts`, `backend/test/admin.test.ts`, `frontend/src/app/dashboard/follow-ups/page.tsx`, `frontend/src/app/dashboard/leads/[id]/page.tsx`, `frontend/src/app/dashboard/leads/page.tsx`, `frontend/src/lib/dashboardDateRange.test.ts`, `frontend/src/lib/dashboardDateRange.ts`, `frontend/src/types/index.ts`, `PROJECT_AUDIT_TRACKER.md`, and `PROJECT_HANDOFF.md`.
-- **Commit / push:** None; changes remain uncommitted and unstaged for the user's later review. No push or deployment.
+- **Commit / push:** Implemented changes are committed as `7bd049e5c1fe0e5faf78beff81e7c226013f7953`. The local tracking ref was not refreshed during AUD-013; live push state is UNKNOWN. No deployment is evidenced.
 
 ### AUD-013 — Follow-up timezone clarity
 
 - **Priority:** P2
 - **Area:** Frontend + Backend
-- **Status:** OPEN
+- **Status:** VERIFIED
 - **Business timezone:** `Asia/Kolkata` / `+05:30`.
 - **Verify:** Stored timestamps, displayed dates, scheduling, overdue calculation, and date filters. Consider showing the timezone during scheduling.
-- **Implementation / automated tests / manual verification / evidence / commit:** Pending.
+- **Implementation:** Follow-up scheduling now treats picker values as `Asia/Kolkata` wall-clock time and converts them explicitly to UTC instants. The picker calendar and display use IST independent of the browser timezone; cards and Lead detail label follow-up times as IST. Unchanged rescheduling preserves the original timestamp exactly, and invalid calendar/time values are rejected without normalization. Existing instant-based overdue/upcoming logic and Kolkata business-day bounds remain unchanged; no schema, migration, or API contract changed.
+- **Automated tests:** Frontend date/time and dashboard date-range tests passed 24/24 under both `TZ=America/Los_Angeles` and `TZ=UTC`. Focused Admin API tests passed 29/29 after the existing guarded reset utility verified the dedicated `whatsapp_agent_test` database; rescheduling assertions cover both the response instant and persisted instant. Backend production build passed. Frontend production build passed; Next.js emitted a non-fatal warning about an ignored parent-directory `package-lock.json`. `git diff --check` passed.
+- **Manual verification:** PASS. The user manually tested the updated Docker-based UI and confirmed that it works correctly. This is user-confirmed manual verification; no automated browser test is claimed.
+- **Files:** `backend/test/admin.test.ts`, `frontend/src/app/dashboard/follow-ups/page.tsx`, `frontend/src/app/dashboard/leads/[id]/page.tsx`, `frontend/src/app/globals.css`, `frontend/src/components/DateTimePicker.tsx`, `frontend/src/lib/dashboardDateRange.test.ts`, `frontend/src/lib/dashboardDateRange.ts`, `frontend/src/lib/followUpDateTime.test.ts`, and `frontend/src/lib/followUpDateTime.ts`.
+- **Database / schema:** No production database or schema changes. The focused backend run used the guarded test reset against `whatsapp_agent_test`; test records in that disposable test database were reset and recreated by the test.
+- **Commit / push / deployment:** No AUD-013 commit, push, or deployment. Implementation and documentation remain uncommitted and unstaged.
 
 ### AUD-014 — WhatsApp phone normalization review
 
