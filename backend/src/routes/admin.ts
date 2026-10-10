@@ -1,6 +1,7 @@
 import { FastifyInstance, FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
+import { env } from '../config/env';
 import { authService } from '../services/authService';
-import { verifyAuthCookie } from '../middleware/auth';
+import { verifyAuthCookie, verifyRequestOrigin } from '../middleware/auth';
 import {
   adminLeadService,
   LeadFilter,
@@ -21,6 +22,12 @@ import { adminNoteService, MAX_NOTE_LENGTH } from '../services/adminNoteService'
 import { adminActivityService } from '../services/adminActivityService';
 
 const adminRoutes: FastifyPluginAsync = async (server: FastifyInstance) => {
+  server.addHook('onSend', async (_request, reply, payload) => {
+    reply.header('Cache-Control', 'private, no-store, max-age=0');
+    reply.header('Pragma', 'no-cache');
+    return payload;
+  });
+
   const failedLoginAttempts = new Map<string, number[]>();
   const loginAttemptLimit = 5;
   const loginAttemptWindowMs = 15 * 60 * 1000;
@@ -66,7 +73,7 @@ const adminRoutes: FastifyPluginAsync = async (server: FastifyInstance) => {
 
   // Public Login Route
   server.post('/admin/login', {
-    preHandler: rejectExcessiveLoginAttempts,
+    preHandler: [verifyRequestOrigin, rejectExcessiveLoginAttempts],
     schema: {
       body: {
         type: 'object',
@@ -91,28 +98,32 @@ const adminRoutes: FastifyPluginAsync = async (server: FastifyInstance) => {
     }
 
     failedLoginAttempts.delete(loginKey(request));
-    const token = authService.generateToken();
+    const token = await authService.createSession();
 
     reply.setCookie('auth_token', token, {
       path: '/',
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax', // Appropriate for cross-origin if frontend is proxying, or same-site setup
-      maxAge: 8 * 60 * 60 // 8 hours
+      sameSite: 'lax',
+      maxAge: env.ADMIN_SESSION_TTL_SECONDS
     });
 
     return { success: true };
   });
 
-  // Logout is public/idempotent — it only clears the cookie and exposes no data.
-  server.post('/admin/logout', async (request, reply) => {
+  // Logout remains idempotent but revokes the server-side session before clearing the cookie.
+  server.post('/admin/logout', { preHandler: verifyRequestOrigin }, async (request, reply) => {
+    await authService.revokeToken(request.cookies.auth_token);
     reply.clearCookie('auth_token', { path: '/' });
     return { success: true };
   });
 
   // Protected Admin Routes
   server.register(async (protectedServer) => {
+    protectedServer.addHook('preHandler', verifyRequestOrigin);
     protectedServer.addHook('preHandler', verifyAuthCookie);
+
+    protectedServer.get('/admin/session', async () => ({ authenticated: true }));
 
     protectedServer.get('/admin/leads', async (request, reply) => {
       const query = request.query;

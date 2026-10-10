@@ -1,4 +1,19 @@
+import { classifyAdminSessionResponse } from './sessionStatus';
+
 const API_URL = (process.env.NEXT_PUBLIC_API_URL || '/api').replace(/\/$/, '');
+
+export async function checkAdminSession() {
+  try {
+    const response = await fetch(`${API_URL}/admin/session`, {
+      method: 'GET',
+      credentials: 'include',
+      cache: 'no-store'
+    });
+    return classifyAdminSessionResponse(response.status);
+  } catch {
+    return 'unavailable' as const;
+  }
+}
 
 export async function fetchApi(endpoint: string, options: RequestInit = {}) {
   const normalizedEndpoint = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
@@ -16,7 +31,7 @@ export async function fetchApi(endpoint: string, options: RequestInit = {}) {
   if (!res.ok) {
     if (res.status === 401) {
       if (typeof window !== 'undefined') {
-        window.location.href = '/login';
+        window.location.replace('/login');
       }
     }
   }

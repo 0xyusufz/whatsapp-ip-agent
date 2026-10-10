@@ -4,6 +4,7 @@ import assert from 'node:assert';
 import { buildApp } from '../src/app';
 import prisma from '../src/db/prisma';
 import { env } from '../src/config/env';
+import { authService } from '../src/services/authService';
 import { getQuestionnaireProgress } from '../src/engine/questionnaireProgress';
 import { conversationService } from '../src/services/conversationService';
 import {
@@ -15,6 +16,11 @@ test.describe('Admin API', () => {
   let app: any;
   let cookie: string;
 
+  const injectAdmin = (options: any) => app.inject({
+    ...options,
+    headers: { origin: env.CORS_ORIGIN, ...options.headers }
+  });
+
   test.beforeEach(async () => {
     // Set up test credentials
     env.ADMIN_USERNAME = 'admin_test';
@@ -25,6 +31,7 @@ test.describe('Admin API', () => {
     app = buildApp();
     await app.ready();
 
+    await prisma.adminSession.deleteMany();
     await prisma.lead.deleteMany();
     await prisma.conversation.deleteMany();
 
@@ -48,11 +55,12 @@ test.describe('Admin API', () => {
   });
 
   test.afterEach(async () => {
+    await prisma.adminSession.deleteMany();
     await app.close();
   });
 
   async function getAuthenticatedCookie() {
-    const response = await app.inject({
+    const response = await injectAdmin({
       method: 'POST',
       url: '/admin/login',
       payload: { username: 'admin_test', password: 'password123' }
@@ -61,14 +69,14 @@ test.describe('Admin API', () => {
   }
 
   test('1. POST /admin/login handles valid and invalid credentials', async () => {
-    const resFail = await app.inject({
+    const resFail = await injectAdmin({
       method: 'POST',
       url: '/admin/login',
       payload: { username: 'admin_test', password: 'wrongpassword' }
     });
     assert.strictEqual(resFail.statusCode, 401);
 
-    const resSuccess = await app.inject({
+    const resSuccess = await injectAdmin({
       method: 'POST',
       url: '/admin/login',
       payload: { username: 'admin_test', password: 'password123' }
@@ -76,13 +84,108 @@ test.describe('Admin API', () => {
     assert.strictEqual(resSuccess.statusCode, 200);
 
     const cookies = resSuccess.cookies;
-    assert.ok(cookies.find((c: any) => c.name === 'auth_token'));
-    cookie = `auth_token=${cookies.find((c: any) => c.name === 'auth_token').value}`;
+    const authCookie = cookies.find((c: any) => c.name === 'auth_token');
+    assert.ok(authCookie);
+    assert.strictEqual(authCookie.httpOnly, true);
+    assert.strictEqual(String(authCookie.sameSite).toLowerCase(), 'lax');
+    assert.strictEqual(authCookie.secure, process.env.NODE_ENV === 'production');
+    assert.strictEqual(authCookie.maxAge, env.ADMIN_SESSION_TTL_SECONDS);
+    const payload = authService.verifyToken(authCookie.value);
+    assert.strictEqual(payload.sub, 'admin');
+    assert.strictEqual(payload.exp! - payload.iat!, env.ADMIN_SESSION_TTL_SECONDS);
+    cookie = `auth_token=${authCookie.value}`;
+  });
+
+  test('1d. Login rejects missing and untrusted browser origins', async () => {
+    const missingOrigin = await app.inject({
+      method: 'POST',
+      url: '/admin/login',
+      payload: { username: 'admin_test', password: 'password123' }
+    });
+    assert.strictEqual(missingOrigin.statusCode, 403);
+
+    const untrustedOrigin = await injectAdmin({
+      method: 'POST',
+      url: '/admin/login',
+      headers: { origin: 'https://attacker.example' },
+      payload: { username: 'admin_test', password: 'password123' }
+    });
+    assert.strictEqual(untrustedOrigin.statusCode, 403);
+  });
+
+  test('1h. Configured session lifetime is shared by the JWT and cookie', async () => {
+    const originalTtl = env.ADMIN_SESSION_TTL_SECONDS;
+    env.ADMIN_SESSION_TTL_SECONDS = 3600;
+    try {
+      const response = await injectAdmin({
+        method: 'POST',
+        url: '/admin/login',
+        payload: { username: 'admin_test', password: 'password123' }
+      });
+      const authCookie = response.cookies.find((item: any) => item.name === 'auth_token');
+      assert.strictEqual(response.statusCode, 200);
+      assert.strictEqual(authCookie.maxAge, 3600);
+      const payload = authService.verifyToken(authCookie.value);
+      assert.strictEqual(payload.exp! - payload.iat!, 3600);
+    } finally {
+      env.ADMIN_SESSION_TTL_SECONDS = originalTtl;
+    }
+  });
+
+  test('1e. Admin session endpoint requires a valid active session', async () => {
+    const unauthenticated = await injectAdmin({ method: 'GET', url: '/admin/session' });
+    assert.strictEqual(unauthenticated.statusCode, 401);
+
+    const login = await injectAdmin({
+      method: 'POST',
+      url: '/admin/login',
+      payload: { username: 'admin_test', password: 'password123' }
+    });
+    const token = login.cookies.find((item: any) => item.name === 'auth_token').value;
+    const authenticated = await injectAdmin({
+      method: 'GET',
+      url: '/admin/session',
+      headers: { cookie: `auth_token=${token}` }
+    });
+    assert.strictEqual(authenticated.statusCode, 200);
+    assert.deepStrictEqual(authenticated.json(), { authenticated: true });
+  });
+
+  test('1f. An expired server-side session is rejected even with an unexpired JWT', async () => {
+    const session = await prisma.adminSession.create({
+      data: { expiresAt: new Date(Date.now() - 1_000) }
+    });
+    const token = authService.generateToken(session.id);
+    const response = await injectAdmin({
+      method: 'GET',
+      url: '/admin/session',
+      headers: { cookie: `auth_token=${token}` }
+    });
+    assert.strictEqual(response.statusCode, 401);
+  });
+
+  test('1g. State-changing admin requests reject untrusted origins', async () => {
+    const login = await injectAdmin({
+      method: 'POST',
+      url: '/admin/login',
+      payload: { username: 'admin_test', password: 'password123' }
+    });
+    const token = login.cookies.find((item: any) => item.name === 'auth_token').value;
+    const response = await injectAdmin({
+      method: 'PATCH',
+      url: '/admin/leads/not-a-lead/status',
+      headers: {
+        origin: 'https://attacker.example',
+        cookie: `auth_token=${token}`
+      },
+      payload: { status: 'CONTACTED' }
+    });
+    assert.strictEqual(response.statusCode, 403);
   });
 
   test('1a. POST /admin/login limits repeated failures per IP and username', async () => {
     for (let attempt = 0; attempt < 5; attempt += 1) {
-      const response = await app.inject({
+      const response = await injectAdmin({
         method: 'POST',
         url: '/admin/login',
         payload: { username: 'admin_test', password: 'wrongpassword' }
@@ -91,7 +194,7 @@ test.describe('Admin API', () => {
       assert.deepStrictEqual(JSON.parse(response.payload), { error: 'Invalid credentials' });
     }
 
-    const limitedResponse = await app.inject({
+    const limitedResponse = await injectAdmin({
       method: 'POST',
       url: '/admin/login',
       payload: { username: 'admin_test', password: 'wrongpassword' }
@@ -100,7 +203,7 @@ test.describe('Admin API', () => {
     assert.strictEqual(JSON.parse(limitedResponse.payload).statusCode, 429);
     assert.strictEqual(JSON.parse(limitedResponse.payload).message, 'Too many login attempts');
 
-    const differentUsernameResponse = await app.inject({
+    const differentUsernameResponse = await injectAdmin({
       method: 'POST',
       url: '/admin/login',
       payload: { username: 'another-user', password: 'wrongpassword' }
@@ -110,7 +213,7 @@ test.describe('Admin API', () => {
 
   test('1b. successful logins do not consume the failed-attempt budget', async () => {
     for (let attempt = 0; attempt < 5; attempt += 1) {
-      const response = await app.inject({
+      const response = await injectAdmin({
         method: 'POST',
         url: '/admin/login',
         payload: { username: 'admin_test', password: 'password123' }
@@ -118,7 +221,7 @@ test.describe('Admin API', () => {
       assert.strictEqual(response.statusCode, 200);
     }
 
-    const failedResponse = await app.inject({
+    const failedResponse = await injectAdmin({
       method: 'POST',
       url: '/admin/login',
       payload: { username: 'admin_test', password: 'wrongpassword' }
@@ -128,7 +231,7 @@ test.describe('Admin API', () => {
 
   test('1c. successful login resets previous failed attempts', async () => {
     for (let attempt = 0; attempt < 4; attempt += 1) {
-      const response = await app.inject({
+      const response = await injectAdmin({
         method: 'POST',
         url: '/admin/login',
         payload: { username: 'admin_test', password: 'wrongpassword' }
@@ -136,7 +239,7 @@ test.describe('Admin API', () => {
       assert.strictEqual(response.statusCode, 401);
     }
 
-    const successResponse = await app.inject({
+    const successResponse = await injectAdmin({
       method: 'POST',
       url: '/admin/login',
       payload: { username: 'admin_test', password: 'password123' }
@@ -144,7 +247,7 @@ test.describe('Admin API', () => {
     assert.strictEqual(successResponse.statusCode, 200);
 
     for (let attempt = 0; attempt < 5; attempt += 1) {
-      const response = await app.inject({
+      const response = await injectAdmin({
         method: 'POST',
         url: '/admin/login',
         payload: { username: 'admin_test', password: 'wrongpassword' }
@@ -154,7 +257,7 @@ test.describe('Admin API', () => {
   });
 
   test('2. Protected endpoint without auth returns 401', async () => {
-    const res = await app.inject({
+    const res = await injectAdmin({
       method: 'GET',
       url: '/admin/leads'
     });
@@ -163,14 +266,14 @@ test.describe('Admin API', () => {
 
   test('3. GET /admin/leads returns list of leads and pagination', async () => {
     // Get valid cookie first
-    const loginRes = await app.inject({
+    const loginRes = await injectAdmin({
       method: 'POST',
       url: '/admin/login',
       payload: { username: 'admin_test', password: 'password123' }
     });
     const validCookie = `auth_token=${loginRes.cookies.find((c: any) => c.name === 'auth_token').value}`;
 
-    const res = await app.inject({
+    const res = await injectAdmin({
       method: 'GET',
       url: '/admin/leads',
       headers: { cookie: validCookie }
@@ -196,20 +299,20 @@ test.describe('Admin API', () => {
       }
     });
 
-    const unauthenticated = await app.inject({
+    const unauthenticated = await injectAdmin({
       method: 'GET',
       url: '/admin/conversations'
     });
     assert.strictEqual(unauthenticated.statusCode, 401);
 
-    const loginRes = await app.inject({
+    const loginRes = await injectAdmin({
       method: 'POST',
       url: '/admin/login',
       payload: { username: 'admin_test', password: 'password123' }
     });
     const validCookie = `auth_token=${loginRes.cookies.find((c: any) => c.name === 'auth_token').value}`;
 
-    const res = await app.inject({
+    const res = await injectAdmin({
       method: 'GET',
       url: '/admin/conversations',
       headers: { cookie: validCookie }
@@ -230,13 +333,13 @@ test.describe('Admin API', () => {
     });
     assert.strictEqual('data' in body.conversations[0], false);
 
-    const unauthenticatedDetail = await app.inject({
+    const unauthenticatedDetail = await injectAdmin({
       method: 'GET',
       url: `/admin/conversations/${body.conversations[0].id}`
     });
     assert.strictEqual(unauthenticatedDetail.statusCode, 401);
 
-    const detail = await app.inject({
+    const detail = await injectAdmin({
       method: 'GET',
       url: `/admin/conversations/${body.conversations[0].id}`,
       headers: { cookie: validCookie }
@@ -258,14 +361,14 @@ test.describe('Admin API', () => {
     const completed = await prisma.conversation.findFirst({
       where: { channel: 'test', externalUserId: 'user1' }
     });
-    const completedDetail = await app.inject({
+    const completedDetail = await injectAdmin({
       method: 'GET',
       url: `/admin/conversations/${completed?.id}`,
       headers: { cookie: validCookie }
     });
     assert.strictEqual(completedDetail.statusCode, 404);
 
-    const missingDetail = await app.inject({
+    const missingDetail = await injectAdmin({
       method: 'GET',
       url: '/admin/conversations/missing-conversation',
       headers: { cookie: validCookie }
@@ -359,7 +462,7 @@ test.describe('Admin API', () => {
       }
     });
 
-    const listResponse = await app.inject({
+    const listResponse = await injectAdmin({
       method: 'GET',
       url: '/admin/conversations',
       headers: { cookie: validCookie }
@@ -371,7 +474,7 @@ test.describe('Admin API', () => {
       assert.deepStrictEqual(row.progress, item.expected, item.flowType);
       assert.strictEqual('data' in row, false, `${item.flowType} list response must not expose raw data`);
 
-      const detailResponse = await app.inject({
+      const detailResponse = await injectAdmin({
         method: 'GET',
         url: `/admin/conversations/${created[index].id}`,
         headers: { cookie: validCookie }
@@ -432,7 +535,7 @@ test.describe('Admin API', () => {
   });
 
   test('4. FlowType filtering and search works', async () => {
-    const loginRes = await app.inject({
+    const loginRes = await injectAdmin({
       method: 'POST',
       url: '/admin/login',
       payload: { username: 'admin_test', password: 'password123' }
@@ -440,7 +543,7 @@ test.describe('Admin API', () => {
     const validCookie = `auth_token=${loginRes.cookies.find((c: any) => c.name === 'auth_token').value}`;
 
     // Valid flowType
-    const res1 = await app.inject({
+    const res1 = await injectAdmin({
       method: 'GET',
       url: '/admin/leads?flowType=patent',
       headers: { cookie: validCookie }
@@ -448,7 +551,7 @@ test.describe('Admin API', () => {
     assert.strictEqual(JSON.parse(res1.payload).leads.length, 1);
 
     // A supported flow type with no matching lead remains a valid query.
-    const res2 = await app.inject({
+    const res2 = await injectAdmin({
       method: 'GET',
       url: '/admin/leads?flowType=trademark',
       headers: { cookie: validCookie }
@@ -456,7 +559,7 @@ test.describe('Admin API', () => {
     assert.strictEqual(JSON.parse(res2.payload).leads.length, 0);
 
     // Search
-    const res3 = await app.inject({
+    const res3 = await injectAdmin({
       method: 'GET',
       url: '/admin/leads?search=John',
       headers: { cookie: validCookie }
@@ -465,7 +568,7 @@ test.describe('Admin API', () => {
   });
 
   test('4b. Invalid pagination values return HTTP 400', async () => {
-    const loginRes = await app.inject({
+    const loginRes = await injectAdmin({
       method: 'POST',
       url: '/admin/login',
       payload: { username: 'admin_test', password: 'password123' }
@@ -477,7 +580,7 @@ test.describe('Admin API', () => {
       'limit=0', 'limit=-1', 'limit=1.5', 'limit=20abc', 'limit=101'
     ];
     for (const query of invalidQueries) {
-      const response = await app.inject({
+      const response = await injectAdmin({
         method: 'GET',
         url: `/admin/leads?${query}`,
         headers: { cookie: validCookie }
@@ -487,13 +590,13 @@ test.describe('Admin API', () => {
   });
 
   test('4c. GET /admin/leads validates every supplied query parameter', async () => {
-    const loginRes = await app.inject({
+    const loginRes = await injectAdmin({
       method: 'POST',
       url: '/admin/login',
       payload: { username: 'admin_test', password: 'password123' }
     });
     const validCookie = `auth_token=${loginRes.cookies.find((c: any) => c.name === 'auth_token').value}`;
-    const request = (query: string) => app.inject({
+    const request = (query: string) => injectAdmin({
       method: 'GET',
       url: `/admin/leads?${query}`,
       headers: { cookie: validCookie }
@@ -547,7 +650,7 @@ test.describe('Admin API', () => {
       }
     });
 
-    const response = await app.inject({
+    const response = await injectAdmin({
       method: 'GET',
       url: '/admin/leads?status=NEW&city=Boston&source=whatsapp&flowType=patent&search=Valid&dateFrom=2000-01-01&dateTo=2099-01-01&sortBy=name&sortOrder=asc&page=1&limit=1',
       headers: { cookie: validCookie }
@@ -561,7 +664,7 @@ test.describe('Admin API', () => {
   });
 
   test('4e. Omitted pagination and sorting use the established defaults', async () => {
-    const loginRes = await app.inject({
+    const loginRes = await injectAdmin({
       method: 'POST',
       url: '/admin/login',
       payload: { username: 'admin_test', password: 'password123' }
@@ -585,7 +688,7 @@ test.describe('Admin API', () => {
       }
     });
 
-    const response = await app.inject({
+    const response = await injectAdmin({
       method: 'GET',
       url: '/admin/leads',
       headers: { cookie: validCookie }
@@ -598,21 +701,21 @@ test.describe('Admin API', () => {
   });
 
   test('5. GET /admin/leads/:id returns full lead with decoded answers', async () => {
-    const loginRes = await app.inject({
+    const loginRes = await injectAdmin({
       method: 'POST',
       url: '/admin/login',
       payload: { username: 'admin_test', password: 'password123' }
     });
     const validCookie = `auth_token=${loginRes.cookies.find((c: any) => c.name === 'auth_token').value}`;
 
-    const listRes = await app.inject({
+    const listRes = await injectAdmin({
       method: 'GET',
       url: '/admin/leads',
       headers: { cookie: validCookie }
     });
     const leadId = JSON.parse(listRes.payload).leads[0].id;
 
-    const res = await app.inject({
+    const res = await injectAdmin({
       method: 'GET',
       url: `/admin/leads/${leadId}`,
       headers: { cookie: validCookie }
@@ -684,7 +787,7 @@ test.describe('Admin API', () => {
     });
 
     const validCookie = await getAuthenticatedCookie();
-    const response = await app.inject({
+    const response = await injectAdmin({
       method: 'GET',
       url: '/admin/leads?limit=100',
       headers: { cookie: validCookie }
@@ -709,7 +812,7 @@ test.describe('Admin API', () => {
     assert.strictEqual(noRecordsSummary.lastActivityAt, null);
     assert.strictEqual(noRecordsSummary.nextFollowUpAt, null);
 
-    const filteredFirstPage = await app.inject({
+    const filteredFirstPage = await injectAdmin({
       method: 'GET',
       url: '/admin/leads?search=No%20Activity&flowType=patent&page=1&limit=1',
       headers: { cookie: validCookie }
@@ -721,7 +824,7 @@ test.describe('Admin API', () => {
     assert.strictEqual(firstPage.pagination.total, 2);
     assert.strictEqual(firstPage.leads.length, 1);
 
-    const filteredSecondPage = await app.inject({
+    const filteredSecondPage = await injectAdmin({
       method: 'GET',
       url: '/admin/leads?search=No%20Activity&flowType=patent&page=2&limit=1',
       headers: { cookie: validCookie }
@@ -810,7 +913,7 @@ test.describe('Admin API', () => {
     assert.strictEqual((secondLead.answers as Record<string, unknown>).trademark_class, 'Class 42');
     assert.strictEqual((secondLead.answers as Record<string, unknown>).patent_desc, undefined);
 
-    const listResponse = await app.inject({
+    const listResponse = await injectAdmin({
       method: 'GET',
       url: '/admin/leads?limit=100',
       headers: { cookie: validCookie }
@@ -821,7 +924,7 @@ test.describe('Admin API', () => {
     assert.ok(listedLeads.some(lead => lead.id === secondLead.id));
 
     for (const [leadId, otherLeadId] of [[firstLead.id, secondLead.id], [secondLead.id, firstLead.id]]) {
-      const detailResponse = await app.inject({
+      const detailResponse = await injectAdmin({
         method: 'GET',
         url: `/admin/leads/${leadId}`,
         headers: { cookie: validCookie }
@@ -833,15 +936,22 @@ test.describe('Admin API', () => {
     }
   });
 
-  test('6. POST /admin/logout clears cookie', async () => {
-    const loginRes = await app.inject({
+  test('6. POST /admin/logout revokes the session and clears the cookie', async () => {
+    const loginRes = await injectAdmin({
       method: 'POST',
       url: '/admin/login',
       payload: { username: 'admin_test', password: 'password123' }
     });
     const validCookie = `auth_token=${loginRes.cookies.find((c: any) => c.name === 'auth_token').value}`;
 
-    const logoutRes = await app.inject({
+    const activeSession = await injectAdmin({
+      method: 'GET',
+      url: '/admin/session',
+      headers: { cookie: validCookie }
+    });
+    assert.strictEqual(activeSession.statusCode, 200);
+
+    const logoutRes = await injectAdmin({
       method: 'POST',
       url: '/admin/logout',
       headers: { cookie: validCookie }
@@ -852,10 +962,17 @@ test.describe('Admin API', () => {
     // Fastify clearCookie sends Max-Age=0
     const authCookie = logoutRes.cookies.find((c: any) => c.name === 'auth_token');
     assert.ok(authCookie.maxAge === 0 || authCookie.value === '');
+
+    const replayedToken = await injectAdmin({
+      method: 'GET',
+      url: '/admin/leads',
+      headers: { cookie: validCookie }
+    });
+    assert.strictEqual(replayedToken.statusCode, 401);
   });
 
   test('6b. POST /admin/logout without auth still returns 200 (idempotent)', async () => {
-    const logoutRes = await app.inject({
+    const logoutRes = await injectAdmin({
       method: 'POST',
       url: '/admin/logout'
     });
@@ -864,7 +981,7 @@ test.describe('Admin API', () => {
   });
 
   test('6c. GET /admin/stats without auth returns 401', async () => {
-    const res = await app.inject({
+    const res = await injectAdmin({
       method: 'GET',
       url: '/admin/stats'
     });
@@ -893,12 +1010,12 @@ test.describe('Admin API', () => {
 
     const cookie = await getAuthenticatedCookie();
     const [statsResponse, pageResponse] = await Promise.all([
-      app.inject({
+      injectAdmin({
         method: 'GET',
         url: '/admin/stats',
         headers: { cookie }
       }),
-      app.inject({
+      injectAdmin({
         method: 'GET',
         url: '/admin/leads?page=1&limit=100',
         headers: { cookie }
@@ -977,17 +1094,17 @@ test.describe('Admin API', () => {
 
     const cookie = await getAuthenticatedCookie();
     const [allTimeResponse, rangedResponse, rangedLeadsResponse] = await Promise.all([
-      app.inject({
+      injectAdmin({
         method: 'GET',
         url: '/admin/stats',
         headers: { cookie }
       }),
-      app.inject({
+      injectAdmin({
         method: 'GET',
         url: `/admin/stats?dateFrom=${encodeURIComponent(new Date(now - 2 * 24 * 60 * 60 * 1000).toISOString())}&dateTo=${encodeURIComponent(new Date(now - 24 * 60 * 60 * 1000).toISOString())}`,
         headers: { cookie }
       }),
-      app.inject({
+      injectAdmin({
         method: 'GET',
         url: `/admin/leads?page=1&limit=5&dateFrom=${encodeURIComponent(new Date(now - 2 * 24 * 60 * 60 * 1000).toISOString())}&dateTo=${encodeURIComponent(new Date(now - 24 * 60 * 60 * 1000).toISOString())}`,
         headers: { cookie }
@@ -1020,7 +1137,7 @@ test.describe('Admin API', () => {
     ];
 
     for (const url of invalidUrls) {
-      const response = await app.inject({
+      const response = await injectAdmin({
         method: 'GET',
         url,
         headers: { cookie }
@@ -1053,8 +1170,8 @@ test.describe('Admin API', () => {
 
     const cookie = await getAuthenticatedCookie();
     const [allTimeResponse, rangedResponse] = await Promise.all([
-      app.inject({ method: 'GET', url: '/admin/conversations', headers: { cookie } }),
-      app.inject({
+      injectAdmin({ method: 'GET', url: '/admin/conversations', headers: { cookie } }),
+      injectAdmin({
         method: 'GET',
         url: `/admin/conversations?dateFrom=${encodeURIComponent(dateFrom.toISOString())}&dateTo=${encodeURIComponent(dateTo.toISOString())}`,
         headers: { cookie }
@@ -1087,8 +1204,8 @@ test.describe('Admin API', () => {
 
     const cookie = await getAuthenticatedCookie();
     const [allTimeResponse, rangedResponse] = await Promise.all([
-      app.inject({ method: 'GET', url: '/admin/follow-ups', headers: { cookie } }),
-      app.inject({
+      injectAdmin({ method: 'GET', url: '/admin/follow-ups', headers: { cookie } }),
+      injectAdmin({
         method: 'GET',
         url: `/admin/follow-ups?dateFrom=${encodeURIComponent(dateFrom.toISOString())}&dateTo=${encodeURIComponent(dateTo.toISOString())}`,
         headers: { cookie }
@@ -1115,7 +1232,7 @@ test.describe('Admin API', () => {
 
     for (const path of ['/admin/conversations', '/admin/follow-ups']) {
       for (const query of invalidDateQueries) {
-        const response = await app.inject({
+        const response = await injectAdmin({
           method: 'GET',
           url: `${path}?${query}`,
           headers: { cookie }
@@ -1126,7 +1243,7 @@ test.describe('Admin API', () => {
   });
 
   test('7. Lead status is protected, validated, persisted, and returned', async () => {
-    const loginRes = await app.inject({
+    const loginRes = await injectAdmin({
       method: 'POST',
       url: '/admin/login',
       payload: { username: 'admin_test', password: 'password123' }
@@ -1134,14 +1251,14 @@ test.describe('Admin API', () => {
     const validCookie = `auth_token=${loginRes.cookies.find((c: any) => c.name === 'auth_token').value}`;
     const lead = await prisma.lead.findFirstOrThrow();
 
-    const unauthenticated = await app.inject({
+    const unauthenticated = await injectAdmin({
       method: 'PATCH',
       url: `/admin/leads/${lead.id}/status`,
       payload: { status: 'CONTACTED' }
     });
     assert.strictEqual(unauthenticated.statusCode, 401);
 
-    const contacted = await app.inject({
+    const contacted = await injectAdmin({
       method: 'PATCH',
       url: `/admin/leads/${lead.id}/status`,
       headers: { cookie: validCookie },
@@ -1150,7 +1267,7 @@ test.describe('Admin API', () => {
     assert.strictEqual(contacted.statusCode, 200);
     assert.strictEqual(JSON.parse(contacted.payload).lead.status, 'CONTACTED');
 
-    const qualified = await app.inject({
+    const qualified = await injectAdmin({
       method: 'PATCH',
       url: `/admin/leads/${lead.id}/status`,
       headers: { cookie: validCookie },
@@ -1159,7 +1276,7 @@ test.describe('Admin API', () => {
     assert.strictEqual(qualified.statusCode, 200);
     assert.strictEqual(JSON.parse(qualified.payload).lead.status, 'QUALIFIED');
 
-    const invalid = await app.inject({
+    const invalid = await injectAdmin({
       method: 'PATCH',
       url: `/admin/leads/${lead.id}/status`,
       headers: { cookie: validCookie },
@@ -1167,7 +1284,7 @@ test.describe('Admin API', () => {
     });
     assert.strictEqual(invalid.statusCode, 400);
 
-    const malformed = await app.inject({
+    const malformed = await injectAdmin({
       method: 'PATCH',
       url: `/admin/leads/${lead.id}/status`,
       headers: { cookie: validCookie },
@@ -1175,7 +1292,7 @@ test.describe('Admin API', () => {
     });
     assert.strictEqual(malformed.statusCode, 400);
 
-    const missing = await app.inject({
+    const missing = await injectAdmin({
       method: 'PATCH',
       url: '/admin/leads/missing-lead/status',
       headers: { cookie: validCookie },
@@ -1191,7 +1308,7 @@ test.describe('Admin API', () => {
 
   test('8. Follow-ups support protected CRUD, filtering, and multiple records per Lead', async () => {
     const lead = await prisma.lead.findFirstOrThrow();
-    const loginRes = await app.inject({
+    const loginRes = await injectAdmin({
       method: 'POST',
       url: '/admin/login',
       payload: { username: 'admin_test', password: 'password123' }
@@ -1200,14 +1317,14 @@ test.describe('Admin API', () => {
     const future = new Date(Date.now() + 2 * 60 * 60 * 1000).toISOString();
     const past = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
 
-    const unauthenticated = await app.inject({
+    const unauthenticated = await injectAdmin({
       method: 'POST',
       url: '/admin/follow-ups',
       payload: { leadId: lead.id, scheduledAt: future, note: 'Call customer' }
     });
     assert.strictEqual(unauthenticated.statusCode, 401);
 
-    const invalidLead = await app.inject({
+    const invalidLead = await injectAdmin({
       method: 'POST',
       url: '/admin/follow-ups',
       headers: { cookie: validCookie },
@@ -1215,7 +1332,7 @@ test.describe('Admin API', () => {
     });
     assert.strictEqual(invalidLead.statusCode, 404);
 
-    const invalidDate = await app.inject({
+    const invalidDate = await injectAdmin({
       method: 'POST',
       url: '/admin/follow-ups',
       headers: { cookie: validCookie },
@@ -1223,7 +1340,7 @@ test.describe('Admin API', () => {
     });
     assert.strictEqual(invalidDate.statusCode, 400);
 
-    const missingNote = await app.inject({
+    const missingNote = await injectAdmin({
       method: 'POST',
       url: '/admin/follow-ups',
       headers: { cookie: validCookie },
@@ -1231,7 +1348,7 @@ test.describe('Admin API', () => {
     });
     assert.strictEqual(missingNote.statusCode, 400);
 
-    const upcoming = await app.inject({
+    const upcoming = await injectAdmin({
       method: 'POST',
       url: '/admin/follow-ups',
       headers: { cookie: validCookie },
@@ -1241,7 +1358,7 @@ test.describe('Admin API', () => {
     const upcomingFollowUp = JSON.parse(upcoming.payload).followUp;
     assert.strictEqual(upcomingFollowUp.status, 'PENDING');
 
-    const overdue = await app.inject({
+    const overdue = await injectAdmin({
       method: 'POST',
       url: '/admin/follow-ups',
       headers: { cookie: validCookie },
@@ -1250,18 +1367,18 @@ test.describe('Admin API', () => {
     assert.strictEqual(overdue.statusCode, 201);
     const overdueFollowUp = JSON.parse(overdue.payload).followUp;
 
-    const unauthenticatedUpdate = await app.inject({
+    const unauthenticatedUpdate = await injectAdmin({
       method: 'PATCH',
       url: `/admin/follow-ups/${upcomingFollowUp.id}`,
       payload: { note: 'Unauthorized update' }
     });
     assert.strictEqual(unauthenticatedUpdate.statusCode, 401);
-    const unauthenticatedComplete = await app.inject({
+    const unauthenticatedComplete = await injectAdmin({
       method: 'POST',
       url: `/admin/follow-ups/${upcomingFollowUp.id}/complete`
     });
     assert.strictEqual(unauthenticatedComplete.statusCode, 401);
-    const unauthenticatedCancel = await app.inject({
+    const unauthenticatedCancel = await injectAdmin({
       method: 'POST',
       url: `/admin/follow-ups/${overdueFollowUp.id}/cancel`
     });
@@ -1271,7 +1388,7 @@ test.describe('Admin API', () => {
     assert.strictEqual(await adminFollowUpService.setStatus(missingFollowUpId, 'COMPLETED'), null);
     assert.strictEqual(await adminFollowUpService.setStatus(missingFollowUpId, 'PENDING'), null);
     for (const id of ['not-a-uuid', missingFollowUpId]) {
-      const missingUpdate = await app.inject({
+      const missingUpdate = await injectAdmin({
         method: 'PATCH',
         url: `/admin/follow-ups/${id}`,
         headers: { cookie: validCookie },
@@ -1279,14 +1396,14 @@ test.describe('Admin API', () => {
       });
       assert.strictEqual(missingUpdate.statusCode, 404);
 
-      const missingComplete = await app.inject({
+      const missingComplete = await injectAdmin({
         method: 'POST',
         url: `/admin/follow-ups/${id}/complete`,
         headers: { cookie: validCookie }
       });
       assert.strictEqual(missingComplete.statusCode, 404);
 
-      const missingCancel = await app.inject({
+      const missingCancel = await injectAdmin({
         method: 'POST',
         url: `/admin/follow-ups/${id}/cancel`,
         headers: { cookie: validCookie }
@@ -1294,7 +1411,7 @@ test.describe('Admin API', () => {
       assert.strictEqual(missingCancel.statusCode, 404);
     }
 
-    const list = await app.inject({
+    const list = await injectAdmin({
       method: 'GET',
       url: '/admin/follow-ups',
       headers: { cookie: validCookie }
@@ -1302,28 +1419,28 @@ test.describe('Admin API', () => {
     assert.strictEqual(list.statusCode, 200);
     assert.strictEqual(JSON.parse(list.payload).followUps.length, 2);
 
-    const upcomingList = await app.inject({
+    const upcomingList = await injectAdmin({
       method: 'GET',
       url: '/admin/follow-ups?filter=upcoming',
       headers: { cookie: validCookie }
     });
     assert.deepStrictEqual(JSON.parse(upcomingList.payload).followUps.map((item: any) => item.id), [upcomingFollowUp.id]);
 
-    const overdueList = await app.inject({
+    const overdueList = await injectAdmin({
       method: 'GET',
       url: '/admin/follow-ups?filter=overdue',
       headers: { cookie: validCookie }
     });
     assert.deepStrictEqual(JSON.parse(overdueList.payload).followUps.map((item: any) => item.id), [overdueFollowUp.id]);
 
-    const filtered = await app.inject({
+    const filtered = await injectAdmin({
       method: 'GET',
       url: `/admin/follow-ups?leadId=${lead.id}`,
       headers: { cookie: validCookie }
     });
     assert.strictEqual(JSON.parse(filtered.payload).followUps.length, 2);
 
-    const rescheduled = await app.inject({
+    const rescheduled = await injectAdmin({
       method: 'PATCH',
       url: `/admin/follow-ups/${overdueFollowUp.id}`,
       headers: { cookie: validCookie },
@@ -1343,7 +1460,7 @@ test.describe('Admin API', () => {
     });
     assert.ok(rescheduledActivity?.description.includes('note changed'));
 
-    const completed = await app.inject({
+    const completed = await injectAdmin({
       method: 'POST',
       url: `/admin/follow-ups/${upcomingFollowUp.id}/complete`,
       headers: { cookie: validCookie }
@@ -1352,7 +1469,7 @@ test.describe('Admin API', () => {
     assert.strictEqual(JSON.parse(completed.payload).followUp.status, 'COMPLETED');
     assert.ok(JSON.parse(completed.payload).followUp.completedAt);
 
-    const cancelled = await app.inject({
+    const cancelled = await injectAdmin({
       method: 'POST',
       url: `/admin/follow-ups/${overdueFollowUp.id}/cancel`,
       headers: { cookie: validCookie }
@@ -1360,7 +1477,7 @@ test.describe('Admin API', () => {
     assert.strictEqual(cancelled.statusCode, 200);
     assert.strictEqual(JSON.parse(cancelled.payload).followUp.status, 'CANCELLED');
 
-    const completedToCancelled = await app.inject({
+    const completedToCancelled = await injectAdmin({
       method: 'POST',
       url: `/admin/follow-ups/${upcomingFollowUp.id}/cancel`,
       headers: { cookie: validCookie }
@@ -1370,7 +1487,7 @@ test.describe('Admin API', () => {
       error: 'Follow-up status transition is not allowed'
     });
 
-    const cancelledToCompleted = await app.inject({
+    const cancelledToCompleted = await injectAdmin({
       method: 'POST',
       url: `/admin/follow-ups/${overdueFollowUp.id}/complete`,
       headers: { cookie: validCookie }
@@ -1387,7 +1504,7 @@ test.describe('Admin API', () => {
       );
     }
 
-    const completedList = await app.inject({
+    const completedList = await injectAdmin({
       method: 'GET',
       url: '/admin/follow-ups?filter=completed',
       headers: { cookie: validCookie }
@@ -1412,7 +1529,7 @@ test.describe('Admin API', () => {
   test('8a. Concurrent Follow-up terminal transitions allow one winner and create one activity', async () => {
     const lead = await prisma.lead.findFirstOrThrow();
     const validCookie = await getAuthenticatedCookie();
-    const created = await app.inject({
+    const created = await injectAdmin({
       method: 'POST',
       url: '/admin/follow-ups',
       headers: { cookie: validCookie },
@@ -1430,12 +1547,12 @@ test.describe('Admin API', () => {
     });
 
     const [completed, cancelled] = await Promise.all([
-      app.inject({
+      injectAdmin({
         method: 'POST',
         url: `/admin/follow-ups/${followUpId}/complete`,
         headers: { cookie: validCookie }
       }),
-      app.inject({
+      injectAdmin({
         method: 'POST',
         url: `/admin/follow-ups/${followUpId}/cancel`,
         headers: { cookie: validCookie }
@@ -1463,20 +1580,20 @@ test.describe('Admin API', () => {
 
   test('9. Internal notes are protected, persistent, editable, deletable, and audited', async () => {
     const lead = await prisma.lead.findFirstOrThrow();
-    const loginRes = await app.inject({
+    const loginRes = await injectAdmin({
       method: 'POST',
       url: '/admin/login',
       payload: { username: 'admin_test', password: 'password123' }
     });
     const validCookie = `auth_token=${loginRes.cookies.find((c: any) => c.name === 'auth_token').value}`;
 
-    const unauthenticated = await app.inject({
+    const unauthenticated = await injectAdmin({
       method: 'GET',
       url: `/admin/leads/${lead.id}/notes`
     });
     assert.strictEqual(unauthenticated.statusCode, 401);
 
-    const invalidLead = await app.inject({
+    const invalidLead = await injectAdmin({
       method: 'POST',
       url: '/admin/leads/missing-lead/notes',
       headers: { cookie: validCookie },
@@ -1484,7 +1601,7 @@ test.describe('Admin API', () => {
     });
     assert.strictEqual(invalidLead.statusCode, 404);
 
-    const empty = await app.inject({
+    const empty = await injectAdmin({
       method: 'POST',
       url: `/admin/leads/${lead.id}/notes`,
       headers: { cookie: validCookie },
@@ -1492,7 +1609,7 @@ test.describe('Admin API', () => {
     });
     assert.strictEqual(empty.statusCode, 400);
 
-    const created = await app.inject({
+    const created = await injectAdmin({
       method: 'POST',
       url: `/admin/leads/${lead.id}/notes`,
       headers: { cookie: validCookie },
@@ -1501,7 +1618,7 @@ test.describe('Admin API', () => {
     assert.strictEqual(created.statusCode, 201);
     const noteId = JSON.parse(created.payload).note.id;
 
-    const listed = await app.inject({
+    const listed = await injectAdmin({
       method: 'GET',
       url: `/admin/leads/${lead.id}/notes`,
       headers: { cookie: validCookie }
@@ -1509,7 +1626,7 @@ test.describe('Admin API', () => {
     assert.strictEqual(listed.statusCode, 200);
     assert.strictEqual(JSON.parse(listed.payload).notes[0].content, 'Call after the proposal review');
 
-    const edited = await app.inject({
+    const edited = await injectAdmin({
       method: 'PATCH',
       url: `/admin/notes/${noteId}`,
       headers: { cookie: validCookie },
@@ -1518,7 +1635,7 @@ test.describe('Admin API', () => {
     assert.strictEqual(edited.statusCode, 200);
     assert.strictEqual(JSON.parse(edited.payload).note.content, 'Call after the revised proposal review');
 
-    const missingNote = await app.inject({
+    const missingNote = await injectAdmin({
       method: 'PATCH',
       url: '/admin/notes/missing-note',
       headers: { cookie: validCookie },
@@ -1526,7 +1643,7 @@ test.describe('Admin API', () => {
     });
     assert.strictEqual(missingNote.statusCode, 404);
 
-    const deleted = await app.inject({
+    const deleted = await injectAdmin({
       method: 'DELETE',
       url: `/admin/notes/${noteId}`,
       headers: { cookie: validCookie }
@@ -1538,7 +1655,7 @@ test.describe('Admin API', () => {
     const activities = await prisma.activity.findMany({ where: { leadId: lead.id }, orderBy: { createdAt: 'asc' } });
     assert.deepStrictEqual(activities.slice(-3).map(activity => activity.type), ['NOTE_ADDED', 'NOTE_EDITED', 'NOTE_DELETED']);
 
-    const activityResponse = await app.inject({
+    const activityResponse = await injectAdmin({
       method: 'GET',
       url: `/admin/leads/${lead.id}/activity`,
       headers: { cookie: validCookie }

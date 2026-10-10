@@ -3,11 +3,12 @@ import * as assert from 'node:assert';
 import {
   env,
   isWhatsappConfigured,
+  parseAdminSessionTtlSeconds,
   parseWhatsappProvider,
   validateProductionWhatsappConfig
 } from '../src/config/env';
 
-test.describe('WhatsApp configuration', () => {
+test.describe('Application configuration', () => {
   const original = {
     provider: env.WHATSAPP_PROVIDER,
     phoneNumberId: env.WHATSAPP_PHONE_NUMBER_ID,
@@ -40,6 +41,19 @@ test.describe('WhatsApp configuration', () => {
 
   test('defaults an unset provider to Meta', () => {
     assert.strictEqual(parseWhatsappProvider(undefined), 'meta');
+  });
+
+  test('defaults the admin session lifetime to ten hours and validates overrides', () => {
+    assert.strictEqual(parseAdminSessionTtlSeconds(undefined), 36000);
+    assert.strictEqual(parseAdminSessionTtlSeconds('3600'), 3600);
+    assert.throws(
+      () => parseAdminSessionTtlSeconds('0'),
+      /ADMIN_SESSION_TTL_SECONDS must be a positive integer/
+    );
+    assert.throws(
+      () => parseAdminSessionTtlSeconds('2 hours'),
+      /ADMIN_SESSION_TTL_SECONDS must be a positive integer/
+    );
   });
 
   test('accepts explicit Meta provider', () => {

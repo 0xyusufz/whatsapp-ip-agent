@@ -51,18 +51,26 @@ test.describe('Auth Service', () => {
   });
 
   test('4. Token generation and verification works', () => {
-    const token = authService.generateToken();
-    assert.ok(token);
+    const originalTtl = env.ADMIN_SESSION_TTL_SECONDS;
+    env.ADMIN_SESSION_TTL_SECONDS = 36000;
+    try {
+      const token = authService.generateToken('test-session');
+      assert.ok(token);
 
-    const payload = authService.verifyToken(token);
-    assert.strictEqual(payload.sub, 'admin');
+      const payload = authService.verifyToken(token);
+      assert.strictEqual(payload.sub, 'admin');
+      assert.strictEqual(payload.sid, 'test-session');
+      assert.strictEqual(payload.exp! - payload.iat!, 36000);
+    } finally {
+      env.ADMIN_SESSION_TTL_SECONDS = originalTtl;
+    }
   });
 
   test('5. JWT with wrong secret is rejected', () => {
     const originalSecret = env.JWT_SECRET;
 
     env.JWT_SECRET = 'secret1';
-    const token = authService.generateToken();
+    const token = authService.generateToken('test-session');
 
     env.JWT_SECRET = 'secret2';
     assert.throws(() => {

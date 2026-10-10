@@ -12,6 +12,15 @@ export function parseWhatsappProvider(value: string | undefined): WhatsappProvid
   return provider;
 }
 
+export function parseAdminSessionTtlSeconds(value: string | undefined): number {
+  if (value === undefined || value.trim() === '') return 10 * 60 * 60;
+  const ttl = Number(value);
+  if (!Number.isSafeInteger(ttl) || ttl <= 0) {
+    throw new Error('ADMIN_SESSION_TTL_SECONDS must be a positive integer');
+  }
+  return ttl;
+}
+
 export const env = {
   PORT: parseInt(process.env.PORT || '3000', 10),
   HOST: process.env.HOST || '0.0.0.0',
@@ -29,7 +38,8 @@ export const env = {
   ADMIN_USERNAME: process.env.ADMIN_USERNAME as string,
   ADMIN_PASSWORD_HASH: process.env.ADMIN_PASSWORD_HASH as string,
   JWT_SECRET: process.env.JWT_SECRET as string,
-  CORS_ORIGIN: process.env.CORS_ORIGIN || 'http://localhost:3001',
+  CORS_ORIGIN: process.env.CORS_ORIGIN || 'http://localhost:3000',
+  ADMIN_SESSION_TTL_SECONDS: parseAdminSessionTtlSeconds(process.env.ADMIN_SESSION_TTL_SECONDS),
 
   // Phase 9: WhatsApp Integration (Optional)
   WHATSAPP_PROVIDER: parseWhatsappProvider(process.env.WHATSAPP_PROVIDER),

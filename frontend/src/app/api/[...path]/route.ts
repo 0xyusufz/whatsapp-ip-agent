@@ -1,4 +1,5 @@
 import https from 'node:https';
+import { buildApiProxyHeaders } from '@/lib/apiProxy';
 
 export const runtime = 'nodejs';
 
@@ -19,12 +20,7 @@ function proxyRequest(
       path,
       method,
       rejectUnauthorized: false,
-      headers: {
-        ...(headers.get('content-type') ? { 'content-type': headers.get('content-type')! } : {}),
-        ...(headers.get('cookie') ? { cookie: headers.get('cookie')! } : {}),
-        ...(body ? { 'content-length': body.byteLength } : {}),
-        host: 'localhost'
-      }
+      headers: buildApiProxyHeaders(headers, body)
     }, response => {
       const chunks: Buffer[] = [];
       response.on('data', chunk => chunks.push(Buffer.from(chunk)));

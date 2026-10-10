@@ -171,6 +171,7 @@ services:
       - ADMIN_USERNAME=${ADMIN_USERNAME:?ADMIN_USERNAME is required}
       - ADMIN_PASSWORD_HASH=${ADMIN_PASSWORD_HASH:?ADMIN_PASSWORD_HASH is required}
       - JWT_SECRET=${JWT_SECRET:?JWT_SECRET is required}
+      - ADMIN_SESSION_TTL_SECONDS=${ADMIN_SESSION_TTL_SECONDS:-36000}
       - N8N_WEBHOOK_URL=http://n8n:5678/webhook/new-lead
       - N8N_WEBHOOK_SECRET=${N8N_WEBHOOK_SECRET:?N8N_WEBHOOK_SECRET is required}
       - AI_PROVIDER=${AI_PROVIDER:-gemini}
@@ -205,6 +206,8 @@ services:
       args:
         - NEXT_PUBLIC_API_URL=/api
     restart: always
+    environment:
+      - BACKEND_INTERNAL_URL=http://backend:3000
     networks:
       - whatsapp_agent_prod_network
     depends_on:

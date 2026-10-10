@@ -1257,3 +1257,35 @@ AUD-014 — WhatsApp phone normalization review — is OPEN. Its scope remains i
 - Added focused database coverage for both individual sender mobile persistence and group identity exclusion.
 - Focused database tests passed 15/15. Full backend validation, backend build, Prisma validation, frontend lint/build, and `git diff --check` were rerun.
 - The full backend suite reproduced one known intermittent Evolution synchronization failure: `accepts a valid webhook body near the 1 MiB route limit`. No Evolution/provider code was changed.
+
+### 2026-10-10 17:04 (+05:30)
+
+- Hardened admin authentication with database-backed sessions. `ADMIN_SESSION_TTL_SECONDS` defaults to 7200 seconds and controls both JWT and cookie expiry.
+- Protected admin API requests now verify the signed token, active session record, and session expiry; logout revokes the session so replaying the old token is rejected.
+- Added `GET /admin/session` and a dashboard layout gate that withholds dashboard children until the backend confirms an active session. API authorization remains authoritative.
+- Unsafe admin requests require an `Origin` matching `CORS_ORIGIN`; `auth_token` remains HttpOnly, host-only, and SameSite=Lax, with Secure enabled in production.
+- Added additive migration `20261010170400_add_admin_sessions`; it has not been applied to any database. Production Compose passes through the configurable session TTL with a 7200-second default.
+- Added auth/session/CSRF integration assertions and unit coverage for TTL parsing/token expiry. Database-backed admin tests are not run here because their setup deletes and recreates test records. No database, Docker, service, external integration, commit, or push operation was performed.
+
+### 2026-10-10 18:15 (+05:30)
+
+- Fixed the development API proxy to forward the browser's `Origin` header, retaining the backend's exact-origin check. The backend's local default now matches the Next.js development origin (`http://localhost:3000`).
+- Updated local backend and Docker environment CORS origins to their frontend origins (`http://localhost:3000` for local Next.js, `https://localhost` through local Caddy). Production remains configurable and defaults to the Caddy application hostname; configure `CORS_ORIGIN` to the exact browser origin used by the deployment.
+- Replaced the client-only dashboard session gate with a server-rendered dashboard layout that reads the HttpOnly cookie server-side and validates it against `GET /admin/session` before rendering dashboard children. The JWT remains server-only; backend API authorization is unchanged.
+- Added the server-only `BACKEND_INTERNAL_URL=http://backend:3000` runtime setting to the frontend Compose service, using the existing Compose network. No Caddy routing changes were necessary.
+- Added database-independent unit tests for Origin forwarding/validation and the server-side session-check helper. Existing database-backed admin tests were not run. No Docker container, database, external service, commit, or push operation was used.
+
+### 2026-10-10 18:24 (+05:30)
+
+- Marked `frontend/src/lib/serverAuth.ts` with Next.js's `server-only` guard so the HttpOnly session token helper cannot enter a client bundle.
+- Server-side dashboard checks now distinguish unauthenticated (401, redirect to login) from unavailable (missing internal URL, network error, or non-2xx/non-401 response). Unavailable checks render a retry state and never render protected dashboard children.
+- The open dashboard shell revalidates through the cookie-backed session API every 15 seconds, on tab focus/visibility return, and across tabs after logout. It immediately hides private children while rechecking after visibility return or during logout; logout invalidation is broadcast without exposing token data. Backend authorization remains authoritative.
+- Added focused response-classification and mocked server-session tests. Database-backed tests, Docker, migrations, and external services were not run or accessed.
+
+### 2026-10-10 20:25 (+05:30)
+
+- Updated the admin session default to 10 hours (`ADMIN_SESSION_TTL_SECONDS=36000`) in backend configuration, production Compose, and the production environment example. Explicit positive-integer overrides remain supported.
+- Added `Cache-Control: private, no-store` and `Pragma: no-cache` to admin API responses, and no-store headers for login/dashboard pages. Login now validates an existing session server-side and redirects an authenticated user to the dashboard; successful login and authentication-failure navigation replace browser history entries.
+- Added BFCache `pageshow` revalidation and hides restored dashboard content until the server confirms the session. Dashboard routes continue to be validated server-side before private page children are rendered; protected API checks remain authoritative.
+- Validation: 20 focused backend auth/config/origin/header tests passed; backend build, Prisma schema validation, frontend typecheck, frontend lint, frontend production build, and `git diff --check` passed. The frontend helper test could not run directly under Node because the installed frontend dependency tree does not provide the `server-only` marker package; the Next.js production build successfully compiled that server-only module. Database-backed tests and full test runners were not run because their setup mutates database records.
+- No database, migration, Docker command, service, external integration, commit, or push operation was performed. The admin-session migration remains unapplied; production runtime verification remains pending.

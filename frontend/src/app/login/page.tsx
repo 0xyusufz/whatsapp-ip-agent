@@ -1,44 +1,27 @@
-"use client";
+import { cookies } from 'next/headers';
+import { redirect } from 'next/navigation';
+import LoginForm from './LoginForm';
+import { hasValidAdminSession } from '@/lib/serverAuth';
 
-import { useState } from 'react';
-import { useRouter } from 'next/navigation';
-import { fetchApi } from '@/lib/api';
+export const dynamic = 'force-dynamic';
 
-export default function Login() {
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
-  const [error, setError] = useState('');
-  const router = useRouter();
+export default async function LoginPage() {
+  const cookieStore = await cookies();
+  const sessionStatus = await hasValidAdminSession(cookieStore.get('auth_token')?.value);
 
-  const handleLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError('');
-    try {
-      await fetchApi('/admin/login', {
-        method: 'POST',
-        body: JSON.stringify({ username, password }),
-      });
-      router.push('/dashboard');
-    } catch {
-      setError('Invalid credentials');
-    }
-  };
+  if (sessionStatus === 'authenticated') {
+    redirect('/dashboard');
+  }
+  if (sessionStatus === 'unavailable') {
+    return (
+      <main className="login-container">
+        <section className="login-form" role="alert">
+          <h1>Authentication unavailable</h1>
+          <p>We could not verify your session. Refresh this page when the authentication service is available.</p>
+        </section>
+      </main>
+    );
+  }
 
-  return (
-    <div className="login-container">
-      <form onSubmit={handleLogin} className="login-form">
-        <h1>Admin Login</h1>
-        {error && <div className="error">{error}</div>}
-        <div className="form-group">
-          <label>Username</label>
-          <input type="text" value={username} onChange={e => setUsername(e.target.value)} required />
-        </div>
-        <div className="form-group">
-          <label>Password</label>
-          <input type="password" value={password} onChange={e => setPassword(e.target.value)} required />
-        </div>
-        <button type="submit">Login</button>
-      </form>
-    </div>
-  );
+  return <LoginForm />;
 }
