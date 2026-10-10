@@ -222,10 +222,6 @@ function LeadDetailContent({ params }: { params: Promise<{ id: string }> }) {
     );
   }
 
-  const rawPhone = lead.mobile ? lead.mobile.replace(/[^\d]/g, '') : '';
-  const waUrl = rawPhone ? `https://wa.me/${rawPhone}` : null;
-  const telUrl = lead.mobile ? `tel:${lead.mobile}` : null;
-  const mailUrl = lead.email ? `mailto:${lead.email}` : null;
   const nextFollowUp = followUps
     .filter(followUp => followUp.status === 'PENDING')
     .sort((a, b) => new Date(a.scheduledAt).getTime() - new Date(b.scheduledAt).getTime())[0];
@@ -289,7 +285,7 @@ function LeadDetailContent({ params }: { params: Promise<{ id: string }> }) {
           </div>
         </div>
 
-        {/* Right Actions: Clean Status Control & Formal Action Buttons */}
+        {/* Lead status control */}
         <div className="formal-header-actions">
           <div className="formal-status-control">
             <label className="formal-control-label">Lead Status</label>
@@ -300,51 +296,6 @@ function LeadDetailContent({ params }: { params: Promise<{ id: string }> }) {
               disabled={statusSaving}
               className="formal-status-select"
             />
-          </div>
-
-          <div className="formal-contact-control">
-            <label className="formal-control-label">Quick Actions</label>
-            <div className="formal-contact-buttons">
-              {waUrl && (
-                <a
-                  href={waUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="formal-btn formal-btn-wa"
-                  title="Open WhatsApp chat"
-                >
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="#16a34a">
-                    <path d="M12.04 2c-5.46 0-9.91 4.45-9.91 9.91 0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38c1.45.79 3.08 1.21 4.74 1.21 5.46 0 9.91-4.45 9.91-9.91 0-2.65-1.03-5.14-2.9-7.01A9.816 9.816 0 0012.04 2zm5.79 14.07c-.24.67-1.39 1.29-1.93 1.37-.5.08-1.12.12-3.63-.91-3.21-1.32-5.27-4.57-5.43-4.78-.16-.21-1.3-1.73-1.3-3.3 0-1.57.82-2.34 1.11-2.66.29-.32.64-.4.86-.4.21 0 .43.01.62.01.2 0 .46-.07.72.55.26.63.89 2.18.97 2.34.08.16.13.35.03.56-.11.21-.16.35-.32.53-.16.19-.34.42-.48.56-.16.16-.33.34-.14.66.19.32.84 1.38 1.8 2.24 1.24 1.1 2.29 1.44 2.61 1.6.32.16.51.13.7-.08.19-.21.82-.96 1.04-1.29.22-.32.45-.27.75-.16.3.11 1.9.9 2.23 1.06.32.16.54.24.62.38.08.14.08.82-.16 1.49z"/>
-                  </svg>
-                  <span>WhatsApp</span>
-                </a>
-              )}
-              {mailUrl && (
-                <a
-                  href={mailUrl}
-                  className="formal-btn"
-                  title="Send email"
-                >
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <rect x="2" y="4" width="20" height="16" rx="2" />
-                    <path d="M22 6l-10 7L2 6" />
-                  </svg>
-                  <span>Email</span>
-                </a>
-              )}
-              {telUrl && (
-                <a
-                  href={telUrl}
-                  className="formal-btn"
-                  title="Place phone call"
-                >
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M22 16.92v3a2 2 0 01-2.18 2 19.79 19.79 0 01-8.63-3.07 19.5 19.5 0 01-6-6 19.79 19.79 0 01-3.07-8.67A2 2 0 014.11 2h3a2 2 0 012 1.72 12.84 12.84 0 00.7 2.81 2 2 0 01-.45 2.11L8.09 9.91a16 16 0 006 6l1.27-1.27a2 2 0 012.11-.45 12.84 12.84 0 002.81.7A2 2 0 0122 16.92z" />
-                  </svg>
-                  <span>Call</span>
-                </a>
-              )}
-            </div>
           </div>
         </div>
       </div>

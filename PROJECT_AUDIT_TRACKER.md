@@ -185,7 +185,7 @@ Use only these statuses:
 - **Build and validation:** Backend production build (`cd backend && npm run build`) passed. Prisma validation (`cd backend && npx prisma validate --schema src/prisma/schema.prisma`) passed. Frontend production build (`cd frontend && npm run build`) passed, including compilation, TypeScript, static page generation, and optimization; Next.js emitted a non-fatal warning that it ignored `/Users/mdyusuffatah/package-lock.json` because it is outside the repository. `git diff --check` passed. Targeted ESLint passed for changed frontend files except the follow-up page; its two findings (`Date.now()` during render and synchronous state update through the existing loading effect) were verified in the starting revision.
 - **Manual browser verification:** PASS, based on the user's confirmation that AUD-012 was manually verified in the browser. This is manual acceptance evidence, not an automated browser test.
 - **Files:** `backend/src/services/adminLeadService.ts`, `backend/test/admin.test.ts`, `frontend/src/app/dashboard/follow-ups/page.tsx`, `frontend/src/app/dashboard/leads/[id]/page.tsx`, `frontend/src/app/dashboard/leads/page.tsx`, `frontend/src/lib/dashboardDateRange.test.ts`, `frontend/src/lib/dashboardDateRange.ts`, `frontend/src/types/index.ts`, `PROJECT_AUDIT_TRACKER.md`, and `PROJECT_HANDOFF.md`.
-- **Commit / push:** Implemented changes are committed as `7bd049e5c1fe0e5faf78beff81e7c226013f7953`. The local tracking ref was not refreshed during AUD-013; live push state is UNKNOWN. No deployment is evidenced.
+- **Commit / push:** Implemented changes are committed as `efc753713cc353b8ee6005681700a13217bb14b0` (`Complete AUD-013 timezone clarity`). Live remote tracking state and push status are UNKNOWN; no deployment is evidenced.
 
 ### AUD-013 — Follow-up timezone clarity
 
@@ -199,16 +199,35 @@ Use only these statuses:
 - **Manual verification:** PASS. The user manually tested the updated Docker-based UI and confirmed that it works correctly. This is user-confirmed manual verification; no automated browser test is claimed.
 - **Files:** `backend/test/admin.test.ts`, `frontend/src/app/dashboard/follow-ups/page.tsx`, `frontend/src/app/dashboard/leads/[id]/page.tsx`, `frontend/src/app/globals.css`, `frontend/src/components/DateTimePicker.tsx`, `frontend/src/lib/dashboardDateRange.test.ts`, `frontend/src/lib/dashboardDateRange.ts`, `frontend/src/lib/followUpDateTime.test.ts`, and `frontend/src/lib/followUpDateTime.ts`.
 - **Database / schema:** No production database or schema changes. The focused backend run used the guarded test reset against `whatsapp_agent_test`; test records in that disposable test database were reset and recreated by the test.
-- **Commit / push / deployment:** No AUD-013 commit, push, or deployment. Implementation and documentation remain uncommitted and unstaged.
+- **Commit / push / deployment:** AUD-013 is committed as `efc753713cc353b8ee6005681700a13217bb14b0`. Live remote tracking state and push status are UNKNOWN; no deployment is evidenced.
 
 ### AUD-014 — WhatsApp phone normalization review
 
 - **Priority:** P2
 - **Area:** Frontend + Backend
 - **Status:** OPEN
-- **Review:** WhatsApp quick-action phone normalization for international format, country code, malformed numbers, and simulator Leads with blank mobile.
+- **Review:** WhatsApp number handling for international-format numbers, country-code handling, malformed numbers, and simulator Leads with blank mobile.
 - **Constraint:** Do not silently modify stored numbers without a product decision.
-- **Implementation / automated tests / manual verification / evidence / commit:** Pending.
+- **Current status:** OPEN. The simulator endpoint has been removed from the current working tree as a separate workstream. Historical simulator-channel records were preserved without inspection or alteration. The blank-mobile review item now concerns possible historical simulator Leads; their stored data has not been inspected, so this audit is not complete.
+- **Implementation / automated tests / manual verification / evidence / commit:** No AUD-014 number-handling implementation or tests. The user rejected phone identity provenance, `libphonenumber-js`, Prisma provenance fields/migrations, and provenance-based Quick Actions gating.
+
+### Separate workstream — WhatsApp simulator removal
+
+- **Current state:** Implemented in the uncommitted working tree, not AUD-014. Removed `backend/src/routes/simulator.ts`, its registration in `backend/src/app.ts`, and `backend/test/simulator.test.ts`; removed the CRM Simulator source option and simulator-specific identity display branch. Adapted the AUD-007 regression to call the shared `ConversationService` directly while preserving its assertions.
+- **Preserved:** Shared conversation/questionnaire logic, production WhatsApp providers, Admin API `source=simulator` filtering, and historical simulator-channel records. Historical records were not inspected or altered.
+- **Verification:** Backend build and backend TypeScript checks passed. Frontend production build passed compilation, TypeScript checks, static page generation, and optimization, with a non-fatal warning that Next.js ignored `/Users/mdyusuffatah/package-lock.json` because it is outside the repository. Targeted frontend ESLint passed for the changed Lead list, shared formatter, and Lead detail; ESLint did not process `globals.css` because no matching configuration was supplied. After regenerating Prisma Client from `backend/src/prisma/schema.prisma`, `cd backend && npx tsx --env-file=.env.test --test test/admin.test.ts` passed 29/29 using the guarded `whatsapp_agent_test` database. Runtime simulator-route verification remains outstanding.
+
+### Separate workstream — Lead-detail Quick Actions removal
+
+- **Current state:** Implemented in the uncommitted working tree, separate from AUD-014. Removed only the Lead detail Quick Actions section (WhatsApp, Email, Call), its unused URL variables, and CSS selectors confirmed exclusive to that section.
+- **Preserved:** Lead Status and the separate Email and phone links in Lead contact information. No phone storage or normalization changes.
+- **Verification:** Targeted Lead-detail ESLint passed with no errors; ESLint ignored `globals.css` because no matching configuration was supplied. The frontend production build passed compilation, TypeScript checks, static page generation, and optimization; Next.js emitted a non-fatal warning that it ignored `/Users/mdyusuffatah/package-lock.json` because the file is outside the repository. No runtime UI verification was performed.
+
+### Current working-tree state
+
+- Simulator removal and Quick Actions removal remain uncommitted and unstaged. No application change is claimed as committed.
+- The combined verification includes `git diff --check`, targeted frontend lint, backend build and TypeScript checks, the successful frontend production build (compilation, TypeScript checks, static page generation, and optimization; with a non-fatal warning about the ignored parent-directory `/Users/mdyusuffatah/package-lock.json`), and the focused Admin API suite passing 29/29 after Prisma Client regeneration from `backend/src/prisma/schema.prisma`. That focused suite used the guarded `whatsapp_agent_test` database; no production data or schema was changed. The full backend suite, runtime simulator-route verification, and manual Quick Actions UI verification were not performed. No Docker operation or deployment occurred.
+- AUD-013 is committed at `efc753713cc353b8ee6005681700a13217bb14b0`. Live push status is UNKNOWN.
 
 ## Do not add during this audit
 
@@ -237,7 +256,7 @@ Future migrations still require concrete justification. If a future implementati
 3. **Phase C — Regression safety:** AUD-007, AUD-008.
 4. **Phase D — Operations:** AUD-009 (VERIFIED), AUD-010 (OPEN; operationally deferred pending access to the confirmed production VPS).
 5. **Phase E — Documentation:** AUD-011 (documentation reconciliation committed as `9db0089`).
-6. **Phase F — UX:** AUD-012 (VERIFIED), AUD-013, AUD-014.
+6. **Phase F — UX:** AUD-012 (VERIFIED), AUD-013 (VERIFIED; committed), AUD-014 (OPEN).
 
 ## Change log
 

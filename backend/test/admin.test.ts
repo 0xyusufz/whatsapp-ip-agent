@@ -5,6 +5,7 @@ import { buildApp } from '../src/app';
 import prisma from '../src/db/prisma';
 import { env } from '../src/config/env';
 import { getQuestionnaireProgress } from '../src/engine/questionnaireProgress';
+import { conversationService } from '../src/services/conversationService';
 import {
   adminFollowUpService,
   FollowUpStatusConflictError
@@ -736,15 +737,8 @@ test.describe('Admin API', () => {
   test('5a. Completing a second enquiry preserves and exposes both Leads in CRM', async () => {
     const validCookie = await getAuthenticatedCookie();
     const userId = 'aud007-multiple-enquiries';
-    const sendMessage = async (message: string) => {
-      const response = await app.inject({
-        method: 'POST',
-        url: '/simulator/message',
-        payload: { userId, message }
-      });
-      assert.strictEqual(response.statusCode, 200, `simulator message ${message}`);
-      return response.json().response as string;
-    };
+    const sendMessage = (message: string) =>
+      conversationService.handleMessage('simulator', userId, message);
 
     await sendMessage('hi');
     for (const answer of [

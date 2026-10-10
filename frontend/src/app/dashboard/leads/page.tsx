@@ -43,8 +43,7 @@ function LeadsPageContent() {
 
   const sourceOptions = useMemo(() => [
     { value: '', label: 'All sources' },
-    { value: 'whatsapp', label: 'WhatsApp' },
-    { value: 'simulator', label: 'Simulator' }
+    { value: 'whatsapp', label: 'WhatsApp' }
   ], []);
 
   const hasActiveFilters = Boolean(search || flowType || status || city || source || hasOverride);

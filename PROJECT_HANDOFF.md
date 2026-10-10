@@ -1,11 +1,11 @@
 # WhatsApp IP Agent — Project Handoff
 
 **Document purpose:** Living, durable context for any agent taking over this repository.
-**Last updated:** 2026-10-09 21:07 (+05:30)
+**Last updated:** 2026-10-09 23:13 (+05:30)
 **Repository:** `0xyusufz/whatsapp-ip-agent`
 **Current branch:** `main`
-**Current local HEAD:** `7bd049e5c1fe0e5faf78beff81e7c226013f7953` (`Complete AUD-012 CRM operational usability`)
-**Upstream tracking:** The local tracking ref was not refreshed during AUD-013; live remote state and push status are UNKNOWN.
+**Current local HEAD:** `efc753713cc353b8ee6005681700a13217bb14b0` (`Complete AUD-013 timezone clarity`)
+**Upstream tracking:** Live remote tracking state and push status are UNKNOWN; do not infer them from local HEAD.
 
 > This document describes the current repository and working-tree state. It is not permission to commit, push, deploy, modify production, or alter the database.
 
@@ -55,32 +55,30 @@ The most important current product rule is:
 
 ## 2. Exact Git state
 
-Git state verified during AUD-013 implementation:
+Git state verified during documentation reconciliation:
 
 ```text
 branch: main
-HEAD: 7bd049e5c1fe0e5faf78beff81e7c226013f7953 (Complete AUD-012 CRM operational usability)
-working tree: AUD-013 implementation, tests, tracker, and handoff changes are uncommitted and unstaged
-upstream tracking: not refreshed; live remote state and push status are UNKNOWN
+HEAD: efc753713cc353b8ee6005681700a13217bb14b0 (Complete AUD-013 timezone clarity)
+working tree: simulator-removal and Lead-detail Quick Actions changes are uncommitted and unstaged
+staged changes: none
+upstream tracking: live remote tracking state and push status are UNKNOWN
 ```
 
-The AUD-012 implementation is committed at the HEAD above. AUD-013 implementation and verification changes remain intact. AUD-014 is OPEN and has no implementation changes in the working tree. Current uncommitted AUD-013 files include:
+AUD-012 is committed at `7bd049e5c1fe0e5faf78beff81e7c226013f7953`; AUD-013 is committed at the HEAD above. The following application changes are currently uncommitted:
 
 ```text
+backend/src/app.ts
+backend/src/routes/simulator.ts (deleted)
 backend/test/admin.test.ts
-frontend/src/app/dashboard/follow-ups/page.tsx
+backend/test/simulator.test.ts (deleted)
 frontend/src/app/dashboard/leads/[id]/page.tsx
+frontend/src/app/dashboard/leads/page.tsx
 frontend/src/app/globals.css
-frontend/src/components/DateTimePicker.tsx
-frontend/src/lib/dashboardDateRange.test.ts
-frontend/src/lib/dashboardDateRange.ts
-frontend/src/lib/followUpDateTime.test.ts
-frontend/src/lib/followUpDateTime.ts
-PROJECT_AUDIT_TRACKER.md
-PROJECT_HANDOFF.md
+frontend/src/lib/formatters.ts
 ```
 
-The `backend/test/admin.test.ts` and Lead-detail page contain AUD-013 changes only; their AUD-014 hunks were removed. No database migration, Docker/container, or production operation was performed during the AUD-014 cleanup. AUD-013 remains uncommitted and unstaged; no commit, push, or deployment was made.
+The simulator endpoint and its route-specific tests have been removed from the working tree; the CRM Simulator source option and simulator-only identity display branch have also been removed. The AUD-007 CRM regression now drives the shared `ConversationService` directly and retains its regression assertions. Admin API filtering by `source=simulator` remains for historical records. The Lead-detail Quick Actions section and its exclusive styles were removed; Lead Status and the separate contact-information Email and phone links remain. The eight listed application paths plus `PROJECT_AUDIT_TRACKER.md` and `PROJECT_HANDOFF.md` make ten changed paths total; all are uncommitted and unstaged. Historical simulator-channel records were neither inspected nor altered. No production data or schema, Docker, deployment, or runtime route operation was changed or performed.
 
 ## 3. Recent committed history
 
@@ -778,11 +776,11 @@ At the time of that earlier report, the observed failure was associated with asy
 
 ## 16. Immediate next work
 
-1. AUD-012 is VERIFIED and committed at `7bd049e5c1fe0e5faf78beff81e7c226013f7953`; its backend, build, Prisma, frontend build, and user-confirmed manual browser evidence are recorded above.
-2. AUD-013 implementation and focused regressions are complete. Frontend tests passed 24/24 in both `America/Los_Angeles` and UTC; the guarded Admin API suite passed 29/29; backend and frontend production builds and `git diff --check` passed.
-3. AUD-013 is VERIFIED. The user manually tested the updated Docker-based UI and confirmed it works correctly; this is user-confirmed manual evidence, not an automated browser test.
-4. AUD-013 changes are uncommitted and unstaged. Do not stage, commit, push, or deploy without authorization. AUD-010 remains OPEN and operationally deferred pending access to the confirmed production VPS.
-5. Do not deploy or perform production operations without applicable authorization.
+1. AUD-012 is VERIFIED and committed at `7bd049e5c1fe0e5faf78beff81e7c226013f7953`.
+2. AUD-013 is VERIFIED and committed at `efc753713cc353b8ee6005681700a13217bb14b0`. Its automated, build, and user-confirmed manual verification evidence is recorded in §24 and the audit tracker.
+3. Review the uncommitted simulator-removal and Lead-detail Quick Actions changes before any staging or commit. The simulator removal preserves historical records and Admin API `source=simulator` filtering; runtime route verification remains outstanding. The focused Admin API suite passed 29/29 using the guarded `whatsapp_agent_test` database after Prisma Client was regenerated from `src/prisma/schema.prisma`; the full backend suite was not run, and no production data or schema was changed. The backend build and TypeScript checks passed. Quick Actions removal preserves Lead Status and the separate contact-information links. The frontend production build passed compilation, TypeScript checks, static page generation, and optimization; Next.js emitted a non-fatal warning that it ignored `/Users/mdyusuffatah/package-lock.json` because the file is outside the repository. No runtime UI verification is claimed.
+4. AUD-014 remains OPEN. Its review includes international format, country-code handling, malformed numbers, and possible blank mobile values on historical simulator Leads. Those historical records have not been inspected; do not infer the audit complete from removal of the simulator endpoint.
+5. Do not stage, commit, push, deploy, alter the database, or perform production operations without applicable authorization. Live remote tracking state and push status are UNKNOWN.
 
 AUD-001 verification commands/results:
 
@@ -803,7 +801,7 @@ The full backend test suite was intentionally not run for AUD-001 because the te
 | 1 | Backend foundation/local stack | Implemented |
 | 2 | Deterministic questionnaire engine | Implemented; preserve |
 | 3 | Prisma/PostgreSQL persistence | Implemented |
-| 4 | Local simulator | Implemented |
+| 4 | Local simulator | Development endpoint removed in the current uncommitted working tree; historical simulator-channel records preserved and not inspected |
 | 5 | Bounded AI fallback | Implemented |
 | 6 | n8n notifications/admin | Implemented |
 | 7 | Production Docker/Caddy | Repository configuration implemented |
@@ -815,7 +813,8 @@ CRM capability status:
 
 - Phase 2 Lead Status: implemented, migrated, tested, and locally Docker-verified.
 - Phase 3 Follow-ups: implemented, migrated to local Docker/test databases, focused-tested, and locally Docker-verified.
-- AUD-013 follow-up timezone handling: implemented and verified by focused automated tests/builds and user-confirmed manual Docker UI testing; see §24. Its changes remain uncommitted.
+- AUD-013 follow-up timezone handling: implemented, verified, and committed at `efc753713cc353b8ee6005681700a13217bb14b0`; see §24.
+- Simulator endpoint/CRM source-option/display removal and Lead-detail Quick Actions removal are separate, uncommitted working-tree workstreams; see §2 and §24. They are not AUD-014 implementation.
 - Lead Status and Follow-up Status remain independent.
 
 ## 18. Phase 10 operational status
@@ -923,10 +922,10 @@ Do not add:
 
 Review the exact diff before any commit or push, and do so only with explicit
 authorization. AUD-012 is committed at `7bd049e5c1fe0e5faf78beff81e7c226013f7953`;
-AUD-013 implementation, tests, and documentation changes are currently
-uncommitted and unstaged. AUD-014 remains OPEN with no implementation changes.
-The local `origin/main` tracking ref was not refreshed during AUD-013, so live
-remote state and push status are UNKNOWN.
+AUD-013 is committed at `efc753713cc353b8ee6005681700a13217bb14b0`.
+Simulator-removal and Lead-detail Quick Actions changes remain uncommitted and
+unstaged. AUD-014 remains OPEN; no phone-normalization/provenance implementation
+is present. Live remote tracking state and push status are UNKNOWN.
 
 The full backend suite was intentionally not run for AUD-001 due to its database-reset behavior; do not state that it passed. The Evolution integration verification refers only to the controlled production test and does not complete Meta live verification.
 
@@ -941,11 +940,11 @@ Never deploy unreviewed or uncommitted source. Deploy only the exact reviewed co
 ## 22. Resume checklist for the next agent
 
 ```text
-[ ] Read this handoff and verify actual Git state before relying on its checkpoint.
-[ ] Review the uncommitted AUD-013 implementation, tests, and documentation diff.
-[x] AUD-013 is VERIFIED based on recorded automated checks and user-confirmed manual Docker UI verification; no automated browser test is claimed.
-[ ] Resume the AUD-014 review/plan before authorizing any implementation.
-[ ] Preserve AUD-012 commit 7bd049e5c1fe0e5faf78beff81e7c226013f7953.
+[x] Read this handoff and verify actual Git state before relying on its checkpoint.
+[ ] Review the uncommitted simulator-removal and Lead-detail Quick Actions diff.
+[x] AUD-013 is VERIFIED and committed at efc753713cc353b8ee6005681700a13217bb14b0; manual verification was user-confirmed, not an automated browser test.
+[ ] Continue AUD-014 review only against its tracker scope; blank mobile now concerns possible historical simulator Leads, whose data remains uninspected.
+[x] Preserve AUD-012 commit 7bd049e5c1fe0e5faf78beff81e7c226013f7953 and AUD-013 commit efc753713cc353b8ee6005681700a13217bb14b0.
 [ ] Keep the current multi-Lead-per-Conversation behavior and AUD-007 regression intact.
 [ ] Keep AUD-010 OPEN/deferred until the actual production VPS and deployment path are confirmed and operational evidence is collected.
 [ ] Do not commit, push, deploy, or perform production backup/restore operations without authorization.
@@ -953,22 +952,30 @@ Never deploy unreviewed or uncommitted source. Deploy only the exact reviewed co
 
 ## 23. Bottom line
 
-The local branch is `main` at `7bd049e5c1fe0e5faf78beff81e7c226013f7953` (`Complete AUD-012 CRM operational usability`). AUD-012 is committed. The working tree contains uncommitted, unstaged AUD-013 changes listed in §2. AUD-014 is OPEN and its provenance implementation attempt has been removed. The local tracking ref was not refreshed; live remote state and push status are UNKNOWN.
+The local branch is `main` at `efc753713cc353b8ee6005681700a13217bb14b0` (`Complete AUD-013 timezone clarity`). AUD-012 and AUD-013 are committed. The working tree contains uncommitted, unstaged simulator-removal and Lead-detail Quick Actions changes listed in §2; no changes are staged. AUD-014 is OPEN and its provenance implementation attempt has been removed. Simulator-channel database records were not inspected or altered. The simulator endpoint was removed in the working tree, but no runtime route verification was performed. Live remote tracking state and push status are UNKNOWN.
 
 The tracker records AUD-001 through AUD-009 as VERIFIED, AUD-011 as FIXED in commit `9db0089`, and AUD-012 as VERIFIED. AUD-007’s committed automated simulator regression verifies two completed enquiry Leads on one Conversation and CRM retrieval; it is not live WhatsApp evidence. AUD-008 BEST-EFFORT is documented and committed. AUD-010 remains OPEN and deferred because access to the actual production VPS is unavailable and the previously inspected machine was not confirmed as production. The production deployment path, successful production backups/restores, active schedule/pruning, and measured RPO/RTO remain UNKNOWN; documented six-hour RPO and four-hour initial RTO are targets only.
 
-AUD-012 implemented the CRM activity/follow-up summaries and Lead-specific follow-up scheduling selection without schema changes. Dashboard date-range tests passed 19/19; `cd backend && npm test` passed 227 tests (0 failed, 0 skipped); backend build, Prisma validation, frontend TypeScript, frontend production build, and `git diff --check` passed. The frontend build emitted a non-fatal warning that Next.js ignored `/Users/mdyusuffatah/package-lock.json` because it is outside the repository. Targeted lint passed for changed frontend files other than the follow-up page; its two findings were verified in the starting revision. Manual browser UI acceptance is recorded as PASS based on the user's confirmation, distinct from automated tests. The explanatory Dashboard paragraph was removed at the user's request; calculations, filters, and cards were not changed. AUD-012 is VERIFIED and committed at `7bd049e5c1fe0e5faf78beff81e7c226013f7953`. No AUD-013 commit or deployment was made; live push status remains UNKNOWN.
+AUD-012 implemented the CRM activity/follow-up summaries and Lead-specific follow-up scheduling selection without schema changes. Dashboard date-range tests passed 19/19; `cd backend && npm test` passed 227 tests (0 failed, 0 skipped); backend build, Prisma validation, frontend TypeScript, frontend production build, and `git diff --check` passed. The frontend build emitted a non-fatal warning that Next.js ignored `/Users/mdyusuffatah/package-lock.json` because it is outside the repository. Targeted lint passed for changed frontend files other than the follow-up page; its two findings were verified in the starting revision. Manual browser UI acceptance is recorded as PASS based on the user's confirmation, distinct from automated tests. The explanatory Dashboard paragraph was removed at the user's request; calculations, filters, and cards were not changed. AUD-012 is VERIFIED and committed at `7bd049e5c1fe0e5faf78beff81e7c226013f7953`. AUD-013 was later implemented and committed at `efc753713cc353b8ee6005681700a13217bb14b0`; its verification is recorded below. Live push status remains UNKNOWN.
 
-AUD-013 implements timezone-explicit Asia/Kolkata follow-up scheduling, picker display, card/detail formatting, and unchanged reschedule preservation without schema or dependency changes. The date/time and dashboard-range tests passed 24/24 under both `TZ=America/Los_Angeles` and `TZ=UTC`; the guarded Admin API suite passed 29/29, including exact response and persisted reschedule instants. Backend and frontend builds and `git diff --check` passed. The frontend build warning about an ignored parent-directory `package-lock.json` is non-fatal. The user manually tested the updated Docker-based UI and confirmed that it works correctly. This is user-confirmed manual verification; no automated browser test is claimed. AUD-013 is VERIFIED. Its source, test, and documentation changes remain uncommitted and unstaged. Only the dedicated test database was reset and used by the focused Admin API suite; no production data or schema was changed.
+AUD-013 implements timezone-explicit Asia/Kolkata follow-up scheduling, picker display, card/detail formatting, and unchanged reschedule preservation without schema or dependency changes. The date/time and dashboard-range tests passed 24/24 under both `TZ=America/Los_Angeles` and `TZ=UTC`; the guarded Admin API suite passed 29/29, including exact response and persisted reschedule instants. Backend and frontend builds passed. The user manually tested the updated Docker-based UI and confirmed that it works correctly; this is user-confirmed manual verification, not an automated browser test. AUD-013 is VERIFIED and committed at `efc753713cc353b8ee6005681700a13217bb14b0`. Live remote tracking and push status remain UNKNOWN.
 
-AUD-014 — WhatsApp phone normalization review — is OPEN. No provenance implementation is present in the current working tree. Any future implementation requires review and authorization; do not infer country or rewrite stored numbers without a product decision.
+AUD-014 — WhatsApp phone normalization review — is OPEN. Its scope remains international-format numbers, country-code handling, malformed numbers, and simulator Leads with blank mobile (`PROJECT_AUDIT_TRACKER.md:204–211`). The simulator endpoint is removed from the current working tree, but historical simulator-channel records were preserved and not inspected; any blank-mobile question now concerns possible historical Leads. The audit is not complete. No provenance implementation is present, and the user has rejected provenance, `libphonenumber-js`, schema fields/migrations, and provenance-based Quick Actions gating.
 
 ## 24. Change log
 
 ### 2026-10-09 — AUD-014 implementation cleanup
 
 - Abandoned the uncommitted Evolution identity provenance implementation at the user's direction. Removed its source, tests, dependency additions, and unapplied migration; restored mixed files to retain their AUD-013 changes only.
-- Restored AUD-014 to OPEN. No migration, database, Docker/container, or production operation was performed. AUD-013 changes and verification evidence remain intact and uncommitted.
+- Restored AUD-014 to OPEN. No migration, database, Docker/container, or production operation was performed. AUD-013 changes and verification evidence remained intact.
+
+### 2026-10-09 23:13 (+05:30) — Simulator and Quick Actions working-tree changes
+
+- Removed the development simulator endpoint and its endpoint-specific tests; removed the CRM Simulator source option and simulator-specific identity-formatting branch. Preserved shared conversation processing, production WhatsApp providers, Admin API `source=simulator` filtering, and all historical simulator-channel records. The AUD-007 CRM regression now calls `ConversationService` directly; its assertions remain.
+- Separately removed the Lead-detail Quick Actions block and its unused URL variables/styles. Preserved Lead Status and the separate Email and phone links in contact information. This is not AUD-014 implementation.
+- `git diff --check`, targeted frontend ESLint for the Lead list, shared formatter, and Lead detail, backend build and TypeScript checks, and the frontend production build passed. ESLint did not process `globals.css` because no matching configuration was supplied. The frontend build passed compilation, TypeScript checks, static page generation, and optimization; Next.js emitted a non-fatal warning that it ignored `/Users/mdyusuffatah/package-lock.json` because the file is outside the repository.
+- Prisma Client was regenerated from `backend/src/prisma/schema.prisma`; then `cd backend && npx tsx --env-file=.env.test --test test/admin.test.ts` passed 29/29 using the guarded `whatsapp_agent_test` database. The full backend test suite was not run. Runtime simulator-route verification remains outstanding, and no runtime UI verification is claimed for Quick Actions removal. No production data or schema, Docker, deployment, commit, push, or stage operation occurred.
+- Both workstreams remain uncommitted and unstaged. Simulator-channel historical records were not inspected or altered. AUD-014 remains OPEN; its blank-mobile case concerns possible historical simulator Leads and is unverified.
 
 ### 2026-10-09 15:16 (+05:30) — AUD-013 follow-up timezone implementation
 

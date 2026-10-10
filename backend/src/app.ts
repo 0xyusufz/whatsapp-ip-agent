@@ -1,6 +1,5 @@
 import Fastify, { FastifyInstance } from 'fastify';
 import healthRoutes from './routes/health';
-import simulatorRoutes from './routes/simulator';
 import prisma from './db/prisma';
 
 import cors from '@fastify/cors';
@@ -32,9 +31,6 @@ export function buildApp(): FastifyInstance {
   app.register(rateLimit, { global: false });
 
   app.register(healthRoutes);
-  if (process.env.NODE_ENV !== 'production') {
-    app.register(simulatorRoutes);
-  }
   app.register(adminRoutes);
 
   if (isWhatsappConfigured()) {

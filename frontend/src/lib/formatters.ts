@@ -6,7 +6,7 @@ export function formatWhatsAppIdentity(identity: string): string {
 export function formatWhatsAppDisplayIdentity(identity: string): string {
   if (!identity) return 'Unknown user';
   if (identity.endsWith('@g.us')) return 'WhatsApp group';
-  if (identity.startsWith('simulator') || identity.startsWith('test')) return identity;
+  if (identity.startsWith('test')) return identity;
 
   const number = formatWhatsAppIdentity(identity).replace(/[^\d]/g, '');
   if (/^91\d{10}$/.test(number)) {
