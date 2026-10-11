@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert';
-import { decodeAnswers, decodeLeadDisplayAnswers } from '../src/engine/answerDecoder';
+import {
+  decodeAnswers,
+  decodeConversationDisplayAnswers,
+  decodeLeadDisplayAnswers
+} from '../src/engine/answerDecoder';
 
 test.describe('Answer Decoder', () => {
   test('1. Choice answers are decoded to labels', () => {
@@ -89,6 +93,90 @@ test.describe('Answer Decoder', () => {
 
     assert.strictEqual(decoded.length, 1);
     assert.strictEqual(decoded[0].questionId, 'shared_name');
+  });
+
+  test('Incomplete conversation display decodes all service paths and configured choice labels', () => {
+    const cases = [
+      { key: 'patent_type', value: '9', label: 'Other' },
+      { key: 'trademark_what', value: '2', label: 'Company/Business Name' },
+      { key: 'design_distinctive', value: '3', label: 'Pattern' },
+      { key: 'copyright_completion', value: '2', label: 'Partially completed' },
+      { key: 'notsure_desc', value: 'Need help selecting IP protection', label: 'Need help selecting IP protection' }
+    ];
+
+    for (const item of cases) {
+      const decoded = decodeConversationDisplayAnswers(
+        { [item.key]: item.value, flowType: 'invalid-or-missing' },
+        '15551234567@s.whatsapp.net'
+      );
+      assert.strictEqual(decoded[0]?.questionId, item.key);
+      assert.strictEqual(decoded[0]?.displayValue, item.label);
+    }
+
+    const conditional = decodeConversationDisplayAnswers({
+      shared_comm: '2',
+      shared_phone_time: 'Weekday mornings'
+    }, '15551234567');
+    assert.deepStrictEqual(
+      conditional.map(answer => answer.questionId),
+      ['shared_comm', 'shared_phone_time']
+    );
+    assert.strictEqual(conditional[0].displayValue, 'Phone Call (preferred date and time)');
+  });
+
+  test('Incomplete conversation display omits metadata and empty values', () => {
+    const decoded = decodeConversationDisplayAnswers({
+      flowType: 'patent',
+      _conversationMeta: { continuityPrompt: 'incomplete' },
+      patent_desc: ' \t\n',
+      patent_type: '',
+      patent_stage: '1'
+    }, '15551234567');
+
+    assert.deepStrictEqual(decoded.map(answer => answer.questionId), ['patent_stage']);
+    assert.strictEqual(decoded[0].displayValue, 'Idea/concept stage');
+  });
+
+  test('Incomplete conversation display suppresses only a matching saved mobile answer', () => {
+    assert.deepStrictEqual(
+      decodeConversationDisplayAnswers({ shared_mobile: '+1 (555) 123-4567' }, '15551234567@s.whatsapp.net'),
+      []
+    );
+    const unmatched = decodeConversationDisplayAnswers(
+      { shared_mobile: '15557654321' },
+      '15551234567@s.whatsapp.net'
+    );
+    assert.strictEqual(unmatched[0].questionLabel, 'Mobile Number:');
+    assert.strictEqual(unmatched[0].displayValue, '15557654321');
+  });
+
+  test('Incomplete conversation display preserves unknown and legacy answers safely', () => {
+    const decoded = decodeConversationDisplayAnswers({
+      legacy_field: 'Saved response',
+      unknown_value: 42,
+      constructor: 'Legacy constructor answer'
+    }, '15551234567');
+
+    assert.deepStrictEqual(
+      decoded.map(answer => [answer.questionId, answer.questionLabel, answer.displayValue]),
+      [
+        ['legacy_field', 'Legacy Field', 'Saved response'],
+        ['unknown_value', 'Unknown Value', '42'],
+        ['constructor', 'Constructor', 'Legacy constructor answer']
+      ]
+    );
+
+    const specialKey = Object.fromEntries([['__proto__', 'Legacy prototype answer']]);
+    assert.strictEqual(
+      decodeConversationDisplayAnswers(specialKey, '15551234567')[0].displayValue,
+      'Legacy prototype answer'
+    );
+  });
+
+  test('Incomplete conversation display decodes known answers when flow information is missing', () => {
+    const decoded = decodeConversationDisplayAnswers({ design_distinctive: '6' }, '15551234567');
+    assert.strictEqual(decoded[0].questionLabel, 'What aspect of the product is new or distinctive?');
+    assert.strictEqual(decoded[0].displayValue, 'Not sure');
   });
 
   test('Lead display follows the Patent flow and hides matching profile fields', () => {

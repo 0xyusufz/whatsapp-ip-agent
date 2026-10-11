@@ -12,7 +12,7 @@ import {
   LEAD_SORT_ORDERS,
   AdminLeadStatus
 } from '../services/adminLeadService';
-import { decodeLeadDisplayAnswers } from '../engine/answerDecoder';
+import { decodeConversationDisplayAnswers, decodeLeadDisplayAnswers } from '../engine/answerDecoder';
 import {
   adminFollowUpService,
   FollowUpFilter,
@@ -236,7 +236,15 @@ const adminRoutes: FastifyPluginAsync = async (server: FastifyInstance) => {
         return reply.status(404).send({ error: 'Incomplete conversation not found' });
       }
 
-      return { conversation };
+      return {
+        conversation: {
+          ...conversation,
+          decodedAnswers: decodeConversationDisplayAnswers(
+            conversation.data as Record<string, unknown>,
+            conversation.externalUserId
+          )
+        }
+      };
     });
 
     protectedServer.get('/admin/leads/:id', async (request, reply) => {

@@ -22,7 +22,6 @@ function IncompleteConversationDetailContent({ params }: { params: Promise<{ id:
   const [conversation, setConversation] = useState<IncompleteConversation | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-
   useEffect(() => {
     const loadConversation = async () => {
       try {
@@ -39,23 +38,108 @@ function IncompleteConversationDetailContent({ params }: { params: Promise<{ id:
   if (loading) return <div className="page-container"><div className="panel empty-state">Loading conversation...</div></div>;
   if (!conversation) return <div className="page-container"><div className="panel empty-state"><strong>{error || 'Conversation not found'}</strong><p>It may have been completed or removed.</p></div></div>;
 
-  return <div className="page-container">
-    <Link href={backHref} className="back-link">← Back to incomplete conversations</Link>
-    <div className="detail-card">
-      <div className="detail-title-row"><div><p className="eyebrow">Incomplete conversation</p><h1>{formatWhatsAppDisplayIdentity(conversation.externalUserId)}</h1></div><span className="status-pill">Waiting for customer</span></div>
-      <div className="meta-grid">
-        <div><strong>Customer</strong>{formatWhatsAppDisplayIdentity(conversation.externalUserId)}</div>
-        <div><strong>Channel</strong>{conversation.channel}</div>
-        <div><strong>Started</strong>{new Date(conversation.createdAt).toLocaleString()}</div>
-        <div><strong>Last activity</strong>{new Date(conversation.updatedAt).toLocaleString()}</div>
-        <div><strong>Current step</strong>{labelFor(conversation.currentQuestionId || 'main_menu')}</div>
-        <div><strong>Progress</strong><span className="progress-track detail-progress"><span style={{ width: `${conversation.progress.percentage}%` }} /></span><small>{conversation.progress.answered} of {conversation.progress.total} questions ({conversation.progress.percentage}%)</small></div>
+  const decodedAnswers = conversation.decodedAnswers ?? [];
+  const progressAvailable = Number.isFinite(conversation.progress.total) &&
+    conversation.progress.total > 0 &&
+    Number.isFinite(conversation.progress.percentage);
+
+  return <div className="page-container formal-lead-page incomplete-conversation-detail">
+    <div className="formal-breadcrumb-row">
+      <Link href={backHref} className="formal-back-link">
+        <span aria-hidden="true">←</span>
+        <span>Back to incomplete conversations</span>
+      </Link>
+    </div>
+
+    <div className="formal-header-card">
+      <div className="formal-header-main">
+        <div className="formal-avatar">{formatWhatsAppDisplayIdentity(conversation.externalUserId).slice(0, 1) || '—'}</div>
+        <div className="formal-header-details">
+          <div className="formal-meta-line-top">
+            <span className="formal-status-tag">Waiting for customer</span>
+          </div>
+          <h1 className="formal-lead-title">{formatWhatsAppDisplayIdentity(conversation.externalUserId)}</h1>
+        </div>
       </div>
-      <div className="current-step"><p className="eyebrow">Current step</p><strong>{labelFor(conversation.currentQuestionId || 'main_menu')}</strong><span>Waiting for customer response</span></div>
-      <h2>Collected enquiry details</h2>
-      <table className="table"><thead><tr><th>Question</th><th>Answer</th></tr></thead><tbody>
-        {Object.entries(conversation.data || {}).filter(([key]) => key !== '_conversationMeta').map(([key, value]) => <tr key={key}><td>{labelFor(key)}</td><td>{typeof value === 'string' ? value : String(value)}</td></tr>)}
-      </tbody></table>
+    </div>
+
+    <div className="incomplete-conversation-detail-content">
+      <section className="formal-panel">
+        <div className="formal-panel-header">
+          <div>
+            <h2 className="formal-panel-title">Conversation Summary</h2>
+            <p className="formal-panel-desc">Current status and customer activity</p>
+          </div>
+        </div>
+        <div className="formal-divider" />
+        <div className="formal-spec-grid">
+          <div className="formal-spec-col">
+            <div className="formal-spec-row">
+              <span className="formal-spec-key">Channel</span>
+              <span className="formal-spec-val">{conversation.channel || '—'}</span>
+            </div>
+            <div className="formal-spec-row">
+              <span className="formal-spec-key">Started</span>
+              <span className="formal-spec-val">{new Date(conversation.createdAt).toLocaleString()}</span>
+            </div>
+            <div className="formal-spec-row">
+              <span className="formal-spec-key">Last activity</span>
+              <span className="formal-spec-val">{new Date(conversation.updatedAt).toLocaleString()}</span>
+            </div>
+          </div>
+          <div className="formal-spec-col">
+            <div className="formal-spec-row">
+              <span className="formal-spec-key">Current question</span>
+              <span className="formal-spec-val">{labelFor(conversation.currentQuestionId || 'main_menu')}</span>
+            </div>
+            <div className="formal-spec-row">
+              <span className="formal-spec-key">Progress</span>
+              <span className="formal-spec-val">
+                {!progressAvailable ? (
+                  'Progress unavailable'
+                ) : (
+                  <>
+                    <span className="progress-track detail-progress">
+                      <span style={{ width: `${conversation.progress.percentage}%` }} />
+                    </span>
+                    <small>{conversation.progress.answered} of {conversation.progress.total} questions ({conversation.progress.percentage}%)</small>
+                  </>
+                )}
+              </span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section className="formal-panel">
+        <div className="formal-panel-header">
+          <div>
+            <h2 className="formal-panel-title">Collected Enquiry Details</h2>
+            <p className="formal-panel-desc">Recorded responses from the customer conversation</p>
+          </div>
+          <span className="formal-count-badge">{decodedAnswers.length} Responses</span>
+        </div>
+        <div className="formal-divider" />
+        {decodedAnswers.length > 0 ? (
+          <div className="formal-qa-list">
+            {decodedAnswers.map((answer, index) => {
+              const answerValue = answer.displayValue || answer.rawValue || '—';
+              return (
+                <div className="formal-qa-item" key={`${answer.questionId}-${index}`}>
+                  <div className="formal-qa-header">
+                    <span className="formal-qa-label">{answer.questionLabel}</span>
+                  </div>
+                  <div className="formal-qa-body">{answerValue}</div>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="formal-empty-box">
+            <p>No questionnaire responses on file for this conversation.</p>
+          </div>
+        )}
+      </section>
     </div>
   </div>;
 }

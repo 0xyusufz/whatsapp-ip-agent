@@ -53,6 +53,12 @@ export interface IncompleteConversation {
     percentage: number;
   };
   data?: Record<string, unknown>;
+  decodedAnswers?: {
+    questionId: string;
+    questionLabel: string;
+    rawValue: string;
+    displayValue: string;
+  }[];
 }
 
 export interface LeadStats {

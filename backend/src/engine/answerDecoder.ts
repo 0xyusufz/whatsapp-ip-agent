@@ -8,7 +8,7 @@ export interface DecodedAnswer {
   displayValue: string;
 }
 
-export function decodeAnswers(answers: Record<string, any>): DecodedAnswer[] {
+export function decodeAnswers(answers: Record<string, unknown>): DecodedAnswer[] {
   const result: DecodedAnswer[] = [];
   const persistedFieldLabels: Record<string, string> = {
     shared_mobile: 'Mobile Number:'
@@ -56,6 +56,66 @@ export function decodeAnswers(answers: Record<string, any>): DecodedAnswer[] {
   }
 
   return result;
+}
+
+function fallbackAnswerLabel(key: string): string {
+  const label = key
+    .replace(/^shared_/, '')
+    .split(/[_\-\s]+/)
+    .filter(Boolean)
+    .map(word => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(' ');
+  return label || key;
+}
+
+function stringifyAnswer(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (value === null || value === undefined) return '';
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  return JSON.stringify(value) ?? String(value);
+}
+
+export function decodeConversationDisplayAnswers(
+  answers: Record<string, unknown> | null | undefined,
+  externalUserId: string
+): DecodedAnswer[] {
+  if (!answers || typeof answers !== 'object' || Array.isArray(answers)) return [];
+
+  const nonEmptyEntries = Object.entries(answers).filter(([key, value]) =>
+    key !== 'flowType' &&
+    key !== '_conversationMeta' &&
+    value !== null &&
+    value !== undefined &&
+    stringifyAnswer(value).trim() !== ''
+  );
+  const decodableEntries = nonEmptyEntries.filter(([key]) =>
+    Object.prototype.hasOwnProperty.call(QUESTIONNAIRE, key) || key === 'shared_mobile'
+  );
+  const decodedById = new Map(
+    decodeAnswers(Object.fromEntries(decodableEntries)).map(answer => [answer.questionId, answer])
+  );
+  const phoneDigits = externalUserId.replace(/\D/g, '');
+
+  return nonEmptyEntries.flatMap(([questionId, value]) => {
+    const rawValue = stringifyAnswer(value);
+    if (
+      questionId === 'shared_mobile' &&
+      phoneDigits &&
+      rawValue.replace(/\D/g, '') === phoneDigits
+    ) {
+      return [];
+    }
+
+    const decoded = decodedById.get(questionId);
+    return [{
+      questionId,
+      questionLabel: decoded
+        ? decoded.questionLabel.replace(/^(?:Q\d+|\d+)\.\s*/i, '').trim() || fallbackAnswerLabel(questionId)
+        : fallbackAnswerLabel(questionId),
+      rawValue,
+      displayValue: decoded?.displayValue ?? rawValue
+    }];
+  });
 }
 
 const PROFILE_ANSWER_FIELDS: Record<string, keyof LeadAnswerProfile> = {

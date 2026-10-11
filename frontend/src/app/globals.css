@@ -2615,6 +2615,10 @@ input[type="date"]::-webkit-calendar-picker-indicator:active {
   margin: 0 auto;
   padding-bottom: 70px;
 }
+.incomplete-conversation-detail-content {
+  display: grid;
+  gap: 22px;
+}
 
 .formal-breadcrumb-row {
   display: flex;

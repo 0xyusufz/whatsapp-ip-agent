@@ -294,7 +294,11 @@ test.describe('Admin API', () => {
         channel: 'whatsapp',
         externalUserId: '15551234567@s.whatsapp.net',
         currentQuestionId: 'patent_type',
-        data: { flowType: 'patent' },
+        data: {
+          flowType: 'patent',
+          _conversationMeta: { continuityPrompt: 'incomplete' },
+          legacy_answer: 'Saved legacy response'
+        },
         isCompleted: false
       }
     });
@@ -354,8 +358,18 @@ test.describe('Admin API', () => {
       isCompleted: false,
       createdAt: body.conversations[0].createdAt,
       updatedAt: body.conversations[0].updatedAt,
-      data: { flowType: 'patent' },
-      progress: { answered: 0, total: 10, percentage: 0 }
+      data: {
+        flowType: 'patent',
+        _conversationMeta: { continuityPrompt: 'incomplete' },
+        legacy_answer: 'Saved legacy response'
+      },
+      progress: { answered: 0, total: 10, percentage: 0 },
+      decodedAnswers: [{
+        questionId: 'legacy_answer',
+        questionLabel: 'Legacy Answer',
+        rawValue: 'Saved legacy response',
+        displayValue: 'Saved legacy response'
+      }]
     });
 
     const completed = await prisma.conversation.findFirst({
