@@ -8,6 +8,15 @@ import Link from 'next/link';
 import { useDashboardDateFilter } from '@/hooks/useDashboardDateFilter';
 import { sanitizeFollowUpsHistoryQuery } from '@/lib/dashboardDateRange';
 
+export function getFollowUpsSanitizationRouteState(
+  pending: { pathname: string; query: string } | null,
+  pathname: string,
+  query: string
+): 'idle' | 'completed' | 'interrupted' {
+  if (!pending) return 'idle';
+  return pathname === pending.pathname && query === pending.query ? 'completed' : 'interrupted';
+}
+
 function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -118,10 +127,10 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const pending = pendingFollowUpsSanitization.current;
-    if (pending && pathname === pending.pathname && searchParams.toString() === pending.query) {
-      pendingFollowUpsSanitization.current = null;
-      setSanitizingFollowUpsHistory(false);
-    }
+    const routeState = getFollowUpsSanitizationRouteState(pending, pathname, searchParams.toString());
+    if (routeState === 'idle') return;
+    pendingFollowUpsSanitization.current = null;
+    setSanitizingFollowUpsHistory(false);
   }, [pathname, searchParams]);
 
   const handleLogout = async () => {

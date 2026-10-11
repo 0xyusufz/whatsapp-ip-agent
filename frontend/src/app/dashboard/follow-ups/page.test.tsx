@@ -2,12 +2,34 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { FollowUp } from '@/types';
 import { getCustomDateBounds, getDashboardDateBounds } from '@/lib/dashboardDateRange';
+import { getFollowUpsSanitizationRouteState } from '../DashboardShell';
 import {
   applySuccessfulFollowUpMutation,
   getFollowUpGroups,
   LatestRequestGuard,
   reconcileTodayFollowUps
 } from './page';
+
+test('Follow-ups history sanitization recovers when navigation is superseded', () => {
+  const pending = { pathname: '/dashboard/follow-ups', query: 'range=current_month' };
+
+  assert.strictEqual(
+    getFollowUpsSanitizationRouteState(pending, '/dashboard/follow-ups', 'range=current_month'),
+    'completed'
+  );
+  assert.strictEqual(
+    getFollowUpsSanitizationRouteState(pending, '/dashboard/leads', 'range=current_month'),
+    'interrupted'
+  );
+  assert.strictEqual(
+    getFollowUpsSanitizationRouteState(pending, '/dashboard/follow-ups', 'range=last_7_days'),
+    'interrupted'
+  );
+  assert.strictEqual(
+    getFollowUpsSanitizationRouteState(null, '/dashboard/follow-ups', 'range=current_month'),
+    'idle'
+  );
+});
 
 function makeFollowUp(
   id: string,
