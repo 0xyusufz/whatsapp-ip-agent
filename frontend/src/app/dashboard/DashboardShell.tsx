@@ -1,12 +1,43 @@
 "use client";
 
-import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { checkAdminSession, fetchApi } from '@/lib/api';
 import type { AdminSessionStatus } from '@/lib/sessionStatus';
 import Link from 'next/link';
 import { useDashboardDateFilter } from '@/hooks/useDashboardDateFilter';
 import { sanitizeFollowUpsHistoryQuery } from '@/lib/dashboardDateRange';
+
+const SIDEBAR_COLLAPSED_STORAGE_KEY = 'dashboard-sidebar-collapsed';
+const SIDEBAR_PREFERENCE_EVENT = 'dashboard-sidebar-preference-change';
+let sidebarPreferenceFallback: boolean | undefined;
+
+function readSidebarPreference(): boolean {
+  try {
+    return window.localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY) === 'true';
+  } catch {
+    return sidebarPreferenceFallback ?? false;
+  }
+}
+
+function subscribeToSidebarPreference(onChange: () => void): () => void {
+  window.addEventListener('storage', onChange);
+  window.addEventListener(SIDEBAR_PREFERENCE_EVENT, onChange);
+  return () => {
+    window.removeEventListener('storage', onChange);
+    window.removeEventListener(SIDEBAR_PREFERENCE_EVENT, onChange);
+  };
+}
+
+function saveSidebarPreference(collapsed: boolean): void {
+  sidebarPreferenceFallback = collapsed;
+  try {
+    window.localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, String(collapsed));
+  } catch {
+    // Keep the preference for this session when browser storage is unavailable.
+  }
+  window.dispatchEvent(new Event(SIDEBAR_PREFERENCE_EVENT));
+}
 
 export function getFollowUpsSanitizationRouteState(
   pending: { pathname: string; query: string } | null,
@@ -25,6 +56,11 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
   const [sessionStatus, setSessionStatus] = useState<AdminSessionStatus>('authenticated');
   const [sessionMessage, setSessionMessage] = useState('');
   const [logoutError, setLogoutError] = useState('');
+  const sidebarCollapsed = useSyncExternalStore(
+    subscribeToSidebarPreference,
+    readSidebarPreference,
+    () => false
+  );
   const sessionCheckGeneration = useRef(0);
   const mounted = useRef(false);
   const hideDocumentUntilSessionVerified = useRef(false);
@@ -173,22 +209,47 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
   }
 
   return (
-    <div className="dashboard-layout">
-      <aside className="sidebar">
-        <Link href={navigationHref('/dashboard')} className="sidebar-brand">
-          <div className="brand-logo">
-            <span className="brand-letter">G</span>
-          </div>
-          <div className="brand-info">
-            <span className="brand-name">GenioBrain</span>
-            <span className="brand-tag">IP SOLUTION</span>
-          </div>
-        </Link>
+    <div className={`dashboard-layout${sidebarCollapsed ? ' sidebar-is-collapsed' : ''}`}>
+      <aside className="sidebar" aria-label="Dashboard sidebar">
+        <div className="sidebar-brand-row">
+          <Link
+            href={navigationHref('/dashboard')}
+            className="sidebar-brand"
+            aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Overview'}
+            title={sidebarCollapsed ? 'Expand sidebar' : 'Overview'}
+            onClick={event => {
+              if (!sidebarCollapsed) return;
+              event.preventDefault();
+              saveSidebarPreference(false);
+            }}
+          >
+            <div className="brand-logo">
+              <span className="brand-letter">G</span>
+            </div>
+            <div className="brand-info">
+              <span className="brand-name">GenioBrain</span>
+              <span className="brand-tag">IP SOLUTION</span>
+            </div>
+          </Link>
+          <button
+            type="button"
+            className="sidebar-collapse-toggle"
+            aria-label="Collapse sidebar"
+            title="Collapse sidebar"
+            onClick={() => saveSidebarPreference(true)}
+          >
+            <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="m12 4-6 6 6 6" />
+            </svg>
+          </button>
+        </div>
 
-        <nav className="sidebar-nav">
+        <nav className="sidebar-nav" aria-label="Main navigation">
           <Link
             className={pathname === '/dashboard' ? 'nav-link active' : 'nav-link'}
             href={navigationHref('/dashboard')}
+            aria-label="Overview"
+            title="Overview"
           >
             <svg className="nav-icon" viewBox="0 0 20 20" fill="currentColor">
               <path d="M3 4a1 1 0 011-1h4a1 1 0 011 1v4a1 1 0 01-1 1H4a1 1 0 01-1-1V4zm8 0a1 1 0 011-1h4a1 1 0 011 1v2a1 1 0 01-1 1h-4a1 1 0 01-1-1V4zm0 6a1 1 0 011-1h4a1 1 0 011 1v6a1 1 0 01-1 1h-4a1 1 0 01-1-1v-6zM3 12a1 1 0 011-1h4a1 1 0 011 1v4a1 1 0 01-1 1H4a1 1 0 01-1-1v-4z" />
@@ -199,6 +260,8 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
           <Link
             className={pathname === '/dashboard/leads' || pathname.startsWith('/dashboard/leads/') ? 'nav-link active' : 'nav-link'}
             href={navigationHref('/dashboard/leads')}
+            aria-label="Leads"
+            title="Leads"
           >
             <svg className="nav-icon" viewBox="0 0 20 20" fill="currentColor">
               <path d="M9 6a3 3 0 11-6 0 3 3 0 016 0zM17 6a3 3 0 11-6 0 3 3 0 016 0zM12.93 17c.046-.327.07-.66.07-1a6.97 6.97 0 00-1.5-4.33A5 5 0 0119 16v1h-6.07zM6 11a5 5 0 015 5v1H1v-1a5 5 0 015-5z" />
@@ -209,6 +272,8 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
           <Link
             className={pathname.startsWith('/dashboard/conversations') ? 'nav-link active' : 'nav-link'}
             href={navigationHref('/dashboard/conversations')}
+            aria-label="Incomplete Conversations"
+            title="Incomplete Conversations"
           >
             <svg className="nav-icon" viewBox="0 0 20 20" fill="currentColor">
               <path fillRule="evenodd" d="M18 10c0 3.866-3.582 7-8 7a8.841 8.841 0 01-4.083-.98L2 17l1.338-3.123C2.493 12.767 2 11.434 2 10c0-3.866 3.582-7 8-7s8 3.134 8 7zM7 9H5v2h2V9zm8 0h-2v2h2V9zM9 9h2v2H9V9z" clipRule="evenodd" />
@@ -219,6 +284,8 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
           <Link
             className={pathname.startsWith('/dashboard/follow-ups') ? 'nav-link active' : 'nav-link'}
             href={navigationHref('/dashboard/follow-ups')}
+            aria-label="Follow-ups"
+            title="Follow-ups"
           >
             <svg className="nav-icon" viewBox="0 0 20 20" fill="currentColor">
               <path fillRule="evenodd" d="M6 2a1 1 0 00-1 1v1H4a2 2 0 00-2 2v10a2 2 0 002 2h12a2 2 0 002-2V6a2 2 0 00-2-2h-1V3a1 1 0 10-2 0v1H7V3a1 1 0 00-1-1zm0 5a1 1 0 000 2h8a1 1 0 100-2H6z" clipRule="evenodd" />
@@ -226,20 +293,11 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
             <span>Follow-ups</span>
           </Link>
 
-          <Link
-            className={pathname.startsWith('/dashboard/settings') ? 'nav-link active' : 'nav-link'}
-            href={navigationHref('/dashboard/settings')}
-          >
-            <svg className="nav-icon" viewBox="0 0 20 20" fill="currentColor">
-              <path fillRule="evenodd" d="M11.49 3.17c-.38-1.56-2.6-1.56-2.98 0a1.532 1.532 0 01-2.286.948c-1.372-.836-2.942.734-2.106 2.106.54.886.061 2.042-.947 2.287-1.561.379-1.561 2.6 0 2.978a1.532 1.532 0 01.947 2.287c-.836 1.372.734 2.942 2.106 2.106a1.532 1.532 0 012.287.947c.379 1.561 2.6 1.561 2.978 0a1.533 1.533 0 012.287-.947c1.372.836 2.942-.734 2.106-2.106a1.533 1.533 0 01.947-2.287c1.561-.379 1.561-2.6 0-2.978a1.532 1.532 0 01-.947-2.287c.836-1.372-.734-2.942-2.106-2.106a1.532 1.532 0 01-2.287-.947zM10 13a3 3 0 100-6 3 3 0 000 6z" clipRule="evenodd" />
-            </svg>
-            <span>Settings</span>
-          </Link>
         </nav>
 
         <div className="sidebar-footer">
           <div className="user-profile-pill">
-            <div className="user-avatar">A</div>
+            {!sidebarCollapsed && <div className="user-avatar">A</div>}
             <div className="user-meta">
               <span className="user-name">Admin User</span>
               <span className="user-role">Administrator</span>

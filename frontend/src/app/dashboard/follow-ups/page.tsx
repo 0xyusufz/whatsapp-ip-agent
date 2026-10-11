@@ -22,6 +22,28 @@ const FOLLOW_UP_SECTIONS = [
 
 type FollowUpSectionKey = typeof FOLLOW_UP_SECTIONS[number]['key'];
 
+function timestampValue(value: string | null | undefined): number | undefined {
+  if (!value) return undefined;
+  const timestamp = new Date(value).getTime();
+  return Number.isFinite(timestamp) ? timestamp : undefined;
+}
+
+function sortFollowUpsNewestFirst(
+  followUps: FollowUp[],
+  getTimestamp: (followUp: FollowUp) => number | undefined
+): FollowUp[] {
+  return followUps
+    .map((followUp, index) => ({ followUp, index, timestamp: getTimestamp(followUp) }))
+    .sort((first, second) => {
+      if (first.timestamp === undefined) return second.timestamp === undefined
+        ? first.index - second.index
+        : 1;
+      if (second.timestamp === undefined) return -1;
+      return second.timestamp - first.timestamp || first.index - second.index;
+    })
+    .map(({ followUp }) => followUp);
+}
+
 function FollowUpStatusIcon({ status }: { status: FollowUpSectionKey }) {
   const paths: Record<FollowUpSectionKey, string> = {
     overdue: 'M10 2.75 1.8 17h16.4L10 2.75Zm0 4.75v4.25m0 2.75h.01',
@@ -66,16 +88,23 @@ export function getFollowUpGroups(
 ) {
   const nowTime = now.getTime();
   return {
-    today: todayFollowUps.filter(item => item.status === 'PENDING'
+    today: sortFollowUpsNewestFirst(todayFollowUps.filter(item => item.status === 'PENDING'
+      && timestampValue(item.scheduledAt) !== undefined
       && isSameBusinessDay(item.scheduledAt, now)
-      && new Date(item.scheduledAt).getTime() >= nowTime),
-    upcoming: followUps.filter(item => item.status === 'PENDING'
+      && new Date(item.scheduledAt).getTime() >= nowTime), item => timestampValue(item.scheduledAt)),
+    upcoming: sortFollowUpsNewestFirst(followUps.filter(item => item.status === 'PENDING'
       && new Date(item.scheduledAt).getTime() >= nowTime
-      && !isSameBusinessDay(item.scheduledAt, now)),
-    overdue: followUps.filter(item => item.status === 'PENDING'
-      && new Date(item.scheduledAt).getTime() < nowTime),
-    completed: followUps.filter(item => item.status === 'COMPLETED'),
-    cancelled: followUps.filter(item => item.status === 'CANCELLED')
+      && !isSameBusinessDay(item.scheduledAt, now)), item => timestampValue(item.scheduledAt)),
+    overdue: sortFollowUpsNewestFirst(followUps.filter(item => item.status === 'PENDING'
+      && new Date(item.scheduledAt).getTime() < nowTime), item => timestampValue(item.scheduledAt)),
+    completed: sortFollowUpsNewestFirst(
+      followUps.filter(item => item.status === 'COMPLETED'),
+      item => timestampValue(item.completedAt) ?? timestampValue(item.scheduledAt)
+    ),
+    cancelled: sortFollowUpsNewestFirst(
+      followUps.filter(item => item.status === 'CANCELLED'),
+      item => timestampValue(item.updatedAt) ?? timestampValue(item.scheduledAt)
+    )
   };
 }
 

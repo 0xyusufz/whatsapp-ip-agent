@@ -3764,3 +3764,213 @@ input[type="date"]::-webkit-calendar-picker-indicator:active {
     width: auto;
   }
 }
+
+/* Collapsible dashboard navigation */
+.sidebar,
+.dashboard-main {
+  transition: flex-basis 240ms cubic-bezier(0.2, 0.7, 0.2, 1), width 240ms cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+.sidebar {
+  box-shadow: 8px 0 28px rgba(15, 23, 42, 0.08);
+}
+.sidebar-brand-row {
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
+  min-height: 38px;
+  margin-bottom: 26px;
+}
+.sidebar .sidebar-brand {
+  min-width: 0;
+  margin: 0 4px;
+  overflow: hidden;
+}
+.sidebar-collapse-toggle {
+  align-items: center;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 7px;
+  color: #94a3b8;
+  cursor: pointer;
+  display: flex;
+  flex: 0 0 28px;
+  height: 28px;
+  justify-content: center;
+  padding: 0;
+  transition: background 160ms ease, border-color 160ms ease, color 160ms ease;
+}
+.sidebar-collapse-toggle:hover {
+  background: rgba(59, 130, 246, 0.14);
+  border-color: rgba(96, 165, 250, 0.32);
+  color: #bfdbfe;
+}
+.sidebar-collapse-toggle:focus-visible,
+.sidebar .sidebar-brand:focus-visible,
+.sidebar .nav-link:focus-visible,
+.sidebar .logout-icon-btn:focus-visible {
+  outline: 2px solid #60a5fa;
+  outline-offset: 3px;
+}
+.sidebar-collapse-toggle svg {
+  height: 16px;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.8;
+  width: 16px;
+}
+.sidebar .brand-info,
+.sidebar .nav-link > span,
+.sidebar .user-meta {
+  max-width: 190px;
+  opacity: 1;
+  overflow: hidden;
+  transition: max-width 200ms ease, opacity 140ms ease;
+  white-space: nowrap;
+}
+.sidebar .nav-link > span {
+  flex: 1 1 auto;
+}
+.sidebar .nav-link {
+  min-height: 39px;
+  overflow: hidden;
+}
+.sidebar-is-collapsed .sidebar {
+  flex-basis: 76px;
+  padding-left: 12px;
+  padding-right: 12px;
+  width: 76px;
+}
+.sidebar-is-collapsed .sidebar-brand-row {
+  justify-content: center;
+}
+.sidebar-is-collapsed .sidebar .sidebar-brand {
+  margin: 0;
+}
+.sidebar-is-collapsed .sidebar .brand-info,
+.sidebar-is-collapsed .sidebar .nav-link > span,
+.sidebar-is-collapsed .sidebar .user-meta {
+  max-width: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+.sidebar-is-collapsed .sidebar-collapse-toggle {
+  display: none;
+}
+.sidebar-is-collapsed .sidebar .nav-link {
+  justify-content: center;
+  padding-left: 0;
+  padding-right: 0;
+}
+.sidebar-is-collapsed .sidebar .nav-link:hover {
+  transform: none;
+}
+.sidebar-is-collapsed .sidebar .user-profile-pill {
+  align-items: center;
+  flex-direction: column;
+  gap: 9px;
+  padding: 8px 4px;
+}
+.sidebar-is-collapsed .sidebar .logout-icon-btn {
+  height: 30px;
+  width: 30px;
+}
+
+@media (max-width: 900px) and (min-width: 681px) {
+  .sidebar {
+    flex-basis: 220px;
+    width: 220px;
+  }
+  .sidebar-is-collapsed .sidebar {
+    flex-basis: 76px;
+    width: 76px;
+  }
+}
+
+@media (max-width: 680px) {
+  .dashboard-layout {
+    display: block;
+  }
+  .sidebar,
+  .sidebar-is-collapsed .sidebar {
+    align-items: stretch;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+    flex-basis: auto;
+    height: auto;
+    min-height: 0;
+    overflow: visible;
+    padding: 12px 14px 10px;
+    position: sticky;
+    top: 0;
+    width: 100%;
+  }
+  .sidebar-brand-row {
+    margin-bottom: 12px;
+  }
+  .sidebar .brand-info,
+  .sidebar-is-collapsed .sidebar .brand-info,
+  .sidebar .nav-link > span,
+  .sidebar-is-collapsed .sidebar .nav-link > span,
+  .sidebar .user-meta,
+  .sidebar-is-collapsed .sidebar .user-meta {
+    max-width: 190px;
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .sidebar-collapse-toggle,
+  .sidebar-is-collapsed .sidebar-collapse-toggle {
+    display: none;
+  }
+  .sidebar-nav {
+    flex: 0 0 auto;
+    flex-direction: row;
+    gap: 6px;
+    margin: 0 -2px;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    padding: 2px 2px 7px;
+    scrollbar-width: thin;
+  }
+  .sidebar .nav-link,
+  .sidebar-is-collapsed .sidebar .nav-link {
+    flex: 0 0 auto;
+    justify-content: flex-start;
+    min-height: 38px;
+    padding: 8px 10px;
+    white-space: nowrap;
+  }
+  .sidebar .nav-link:hover,
+  .sidebar-is-collapsed .sidebar .nav-link:hover {
+    transform: none;
+  }
+  .sidebar-footer {
+    margin-bottom: 0;
+    padding-top: 9px;
+  }
+  .sidebar .user-profile-pill,
+  .sidebar-is-collapsed .sidebar .user-profile-pill {
+    align-items: center;
+    flex-direction: row;
+    gap: 10px;
+    justify-content: flex-start;
+    padding: 6px 8px;
+  }
+  .sidebar .logout-icon-btn {
+    margin-left: auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar,
+  .dashboard-main,
+  .sidebar .brand-info,
+  .sidebar .nav-link > span,
+  .sidebar .nav-link,
+  .sidebar .nav-icon,
+  .sidebar .user-meta,
+  .sidebar .user-profile-pill,
+  .sidebar .logout-icon-btn,
+  .sidebar-collapse-toggle {
+    transition-duration: 0.01ms !important;
+  }
+}
