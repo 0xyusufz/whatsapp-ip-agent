@@ -12,6 +12,34 @@ const SIDEBAR_COLLAPSED_STORAGE_KEY = 'dashboard-sidebar-collapsed';
 const SIDEBAR_PREFERENCE_EVENT = 'dashboard-sidebar-preference-change';
 let sidebarPreferenceFallback: boolean | undefined;
 
+export function getSessionCheckResult(
+  currentStatus: AdminSessionStatus,
+  result: AdminSessionStatus,
+  showPendingScreen: boolean
+): { status: AdminSessionStatus; redirectToLogin: boolean } {
+  return {
+    status: result === 'unavailable' && !showPendingScreen ? currentStatus : result,
+    redirectToLogin: result === 'unauthenticated'
+  };
+}
+
+export class SessionCheckGeneration {
+  private generation = 0;
+
+  start() {
+    this.generation += 1;
+    return this.generation;
+  }
+
+  isCurrent(generation: number) {
+    return generation === this.generation;
+  }
+
+  invalidate() {
+    this.generation += 1;
+  }
+}
+
 function readSidebarPreference(): boolean {
   try {
     return window.localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY) === 'true';
@@ -54,6 +82,7 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
   const searchParams = useSearchParams();
   const { navigationHref } = useDashboardDateFilter();
   const [sessionStatus, setSessionStatus] = useState<AdminSessionStatus>('authenticated');
+  const sessionStatusRef = useRef<AdminSessionStatus>(sessionStatus);
   const [sessionMessage, setSessionMessage] = useState('');
   const [logoutError, setLogoutError] = useState('');
   const sidebarCollapsed = useSyncExternalStore(
@@ -61,11 +90,16 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
     readSidebarPreference,
     () => false
   );
-  const sessionCheckGeneration = useRef(0);
+  const sessionCheckGeneration = useRef(new SessionCheckGeneration());
   const mounted = useRef(false);
   const hideDocumentUntilSessionVerified = useRef(false);
   const pendingFollowUpsSanitization = useRef<{ pathname: string; query: string } | null>(null);
   const [sanitizingFollowUpsHistory, setSanitizingFollowUpsHistory] = useState(false);
+
+  const updateSessionStatus = (status: AdminSessionStatus) => {
+    sessionStatusRef.current = status;
+    setSessionStatus(status);
+  };
 
   const sanitizeHistoryReturn = useCallback(() => {
     const url = new URL(window.location.href);
@@ -83,29 +117,33 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
   }, [router]);
 
   const verifySession = useCallback(async (hideUntilVerified = false, hideDocument = false) => {
-    const generation = ++sessionCheckGeneration.current;
+    const generation = sessionCheckGeneration.current.start();
     if (hideUntilVerified) {
       setSessionMessage('Verifying your session…');
-      setSessionStatus('unavailable');
+      updateSessionStatus('unavailable');
     }
     if (hideDocument) {
       hideDocumentUntilSessionVerified.current = true;
       document.documentElement.style.visibility = 'hidden';
     }
     const status = await checkAdminSession();
-    if (!mounted.current || generation !== sessionCheckGeneration.current) return;
-    setSessionStatus(status);
-    if (hideDocumentUntilSessionVerified.current) {
-      if (status === 'unauthenticated') {
+    if (!mounted.current || !sessionCheckGeneration.current.isCurrent(generation)) return;
+    const outcome = getSessionCheckResult(sessionStatusRef.current, status, hideUntilVerified);
+    updateSessionStatus(outcome.status);
+    if (outcome.redirectToLogin) {
+      sessionCheckGeneration.current.invalidate();
+      if (hideDocumentUntilSessionVerified.current) {
         window.location.replace('/login');
         return;
       }
+      router.replace('/login');
+      return;
+    }
+    if (hideDocumentUntilSessionVerified.current) {
       hideDocumentUntilSessionVerified.current = false;
       document.documentElement.style.visibility = '';
     }
-    if (status === 'unauthenticated') {
-      router.replace('/login');
-    } else if (status === 'unavailable') {
+    if (status === 'unavailable') {
       setSessionMessage('We could not verify your session because the authentication service is unavailable.');
     } else {
       setSessionMessage('');
@@ -114,8 +152,19 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     mounted.current = true;
+    const sessionChecks = sessionCheckGeneration.current;
+    let routineCheckInFlight = false;
+    let lastRoutineCheckAt = 0;
+    const checkSessionWhenVisible = () => {
+      if (routineCheckInFlight || Date.now() - lastRoutineCheckAt < 1000) return;
+      routineCheckInFlight = true;
+      lastRoutineCheckAt = Date.now();
+      void verifySession().finally(() => {
+        routineCheckInFlight = false;
+      });
+    };
     const onVisibilityChange = () => {
-      if (document.visibilityState === 'visible') void verifySession(true);
+      if (document.visibilityState === 'visible') checkSessionWhenVisible();
     };
     const onPageShow = (event: PageTransitionEvent) => {
       if (event.persisted) void verifySession(true, true);
@@ -124,23 +173,23 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
       ? undefined
       : new BroadcastChannel('admin-session');
     const onSessionInvalidated = () => {
-      sessionCheckGeneration.current += 1;
-      setSessionStatus('unauthenticated');
+      sessionChecks.invalidate();
+      updateSessionStatus('unauthenticated');
       router.replace('/login');
     };
     channel?.addEventListener('message', onSessionInvalidated);
     const initialCheck = window.setTimeout(() => void verifySession(), 0);
     const interval = window.setInterval(() => void verifySession(), 15_000);
-    window.addEventListener('focus', onVisibilityChange);
+    window.addEventListener('focus', checkSessionWhenVisible);
     window.addEventListener('pageshow', onPageShow);
     document.addEventListener('visibilitychange', onVisibilityChange);
 
     return () => {
       mounted.current = false;
-      sessionCheckGeneration.current += 1;
+      sessionChecks.invalidate();
       window.clearTimeout(initialCheck);
       window.clearInterval(interval);
-      window.removeEventListener('focus', onVisibilityChange);
+      window.removeEventListener('focus', checkSessionWhenVisible);
       window.removeEventListener('pageshow', onPageShow);
       document.removeEventListener('visibilitychange', onVisibilityChange);
       channel?.removeEventListener('message', onSessionInvalidated);
@@ -170,13 +219,13 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
   }, [pathname, searchParams]);
 
   const handleLogout = async () => {
-    sessionCheckGeneration.current += 1;
+    sessionCheckGeneration.current.invalidate();
     setLogoutError('');
     setSessionMessage('Signing out…');
-    setSessionStatus('unavailable');
+    updateSessionStatus('unavailable');
     try {
       await fetchApi('/admin/logout', { method: 'POST', body: '{}' });
-      setSessionStatus('unauthenticated');
+      updateSessionStatus('unauthenticated');
       if (typeof BroadcastChannel !== 'undefined') {
         const channel = new BroadcastChannel('admin-session');
         channel.postMessage('invalidated');
@@ -313,6 +362,14 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
 
       <main className="dashboard-main">
         {logoutError && <div className="alert error-panel" role="alert">{logoutError}</div>}
+        {sessionStatus === 'authenticated' && sessionMessage && (
+          <div className="alert session-warning" role="status">
+            <span>{sessionMessage}</span>
+            <button type="button" className="button" onClick={() => void verifySession()}>
+              Retry
+            </button>
+          </div>
+        )}
         {!sanitizingFollowUpsHistory && children}
       </main>
     </div>

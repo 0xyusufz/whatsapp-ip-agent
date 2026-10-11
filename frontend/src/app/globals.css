@@ -3819,6 +3819,26 @@ input[type="date"]::-webkit-calendar-picker-indicator:active {
   stroke-width: 1.8;
   width: 16px;
 }
+.session-warning {
+  background: #fff8e8;
+  border: 1px solid #f2d69b;
+  color: #7c5816;
+  gap: 16px;
+  margin: 14px 24px 0;
+}
+.session-warning .button {
+  background: transparent;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  color: inherit;
+  cursor: pointer;
+  flex: 0 0 auto;
+  padding: 5px 10px;
+}
+.session-warning .button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
 .sidebar .brand-info,
 .sidebar .nav-link > span,
 .sidebar .user-meta {

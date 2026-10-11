@@ -2,7 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { FollowUp } from '@/types';
 import { getCustomDateBounds, getDashboardDateBounds } from '@/lib/dashboardDateRange';
-import { getFollowUpsSanitizationRouteState } from '../DashboardShell';
+import {
+  getFollowUpsSanitizationRouteState,
+  getSessionCheckResult,
+  SessionCheckGeneration
+} from '../DashboardShell';
 import {
   applySuccessfulFollowUpMutation,
   getFollowUpGroups,
@@ -29,6 +33,36 @@ test('Follow-ups history sanitization recovers when navigation is superseded', (
     getFollowUpsSanitizationRouteState(null, '/dashboard/follow-ups', 'range=current_month'),
     'idle'
   );
+});
+
+test('background session checks keep authenticated dashboard visible unless login is confirmed', () => {
+  assert.deepStrictEqual(
+    getSessionCheckResult('authenticated', 'authenticated', false),
+    { status: 'authenticated', redirectToLogin: false }
+  );
+  assert.deepStrictEqual(
+    getSessionCheckResult('authenticated', 'unavailable', false),
+    { status: 'authenticated', redirectToLogin: false }
+  );
+  assert.deepStrictEqual(
+    getSessionCheckResult('authenticated', 'unauthenticated', false),
+    { status: 'unauthenticated', redirectToLogin: true }
+  );
+  assert.deepStrictEqual(
+    getSessionCheckResult('unavailable', 'unavailable', true),
+    { status: 'unavailable', redirectToLogin: false }
+  );
+});
+
+test('session check generations discard stale responses and invalidate logout or cross-tab work', () => {
+  const generations = new SessionCheckGeneration();
+  const oldCheck = generations.start();
+  const latestCheck = generations.start();
+  assert.strictEqual(generations.isCurrent(oldCheck), false);
+  assert.strictEqual(generations.isCurrent(latestCheck), true);
+
+  generations.invalidate();
+  assert.strictEqual(generations.isCurrent(latestCheck), false);
 });
 
 function makeFollowUp(
