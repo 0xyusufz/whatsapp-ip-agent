@@ -1,15 +1,17 @@
 "use client";
 
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
-import { usePathname, useRouter } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { checkAdminSession, fetchApi } from '@/lib/api';
 import type { AdminSessionStatus } from '@/lib/sessionStatus';
 import Link from 'next/link';
 import { useDashboardDateFilter } from '@/hooks/useDashboardDateFilter';
+import { sanitizeFollowUpsHistoryQuery } from '@/lib/dashboardDateRange';
 
 function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
+  const searchParams = useSearchParams();
   const { navigationHref } = useDashboardDateFilter();
   const [sessionStatus, setSessionStatus] = useState<AdminSessionStatus>('authenticated');
   const [sessionMessage, setSessionMessage] = useState('');
@@ -17,6 +19,23 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
   const sessionCheckGeneration = useRef(0);
   const mounted = useRef(false);
   const hideDocumentUntilSessionVerified = useRef(false);
+  const pendingFollowUpsSanitization = useRef<{ pathname: string; query: string } | null>(null);
+  const [sanitizingFollowUpsHistory, setSanitizingFollowUpsHistory] = useState(false);
+
+  const sanitizeHistoryReturn = useCallback(() => {
+    const url = new URL(window.location.href);
+    const params = sanitizeFollowUpsHistoryQuery(url.pathname, url.search, true);
+    if (!params) return;
+    const query = params.toString();
+    const targetPath = `${url.pathname}${query ? `?${query}` : ''}${url.hash}`;
+    if (
+      pendingFollowUpsSanitization.current?.pathname === url.pathname
+      && pendingFollowUpsSanitization.current.query === query
+    ) return;
+    pendingFollowUpsSanitization.current = { pathname: url.pathname, query };
+    setSanitizingFollowUpsHistory(true);
+    router.replace(targetPath, { scroll: false });
+  }, [router]);
 
   const verifySession = useCallback(async (hideUntilVerified = false, hideDocument = false) => {
     const generation = ++sessionCheckGeneration.current;
@@ -83,6 +102,27 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
       channel?.close();
     };
   }, [router, verifySession]);
+
+  useEffect(() => {
+    const onPopState = () => sanitizeHistoryReturn();
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) sanitizeHistoryReturn();
+    };
+    window.addEventListener('popstate', onPopState);
+    window.addEventListener('pageshow', onPageShow);
+    return () => {
+      window.removeEventListener('popstate', onPopState);
+      window.removeEventListener('pageshow', onPageShow);
+    };
+  }, [sanitizeHistoryReturn]);
+
+  useEffect(() => {
+    const pending = pendingFollowUpsSanitization.current;
+    if (pending && pathname === pending.pathname && searchParams.toString() === pending.query) {
+      pendingFollowUpsSanitization.current = null;
+      setSanitizingFollowUpsHistory(false);
+    }
+  }, [pathname, searchParams]);
 
   const handleLogout = async () => {
     sessionCheckGeneration.current += 1;
@@ -206,7 +246,7 @@ function DashboardLayoutContent({ children }: { children: React.ReactNode }) {
 
       <main className="dashboard-main">
         {logoutError && <div className="alert error-panel" role="alert">{logoutError}</div>}
-        {children}
+        {!sanitizingFollowUpsHistory && children}
       </main>
     </div>
   );

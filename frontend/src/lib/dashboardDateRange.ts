@@ -55,6 +55,40 @@ export function dashboardStatusHref(
   });
 }
 
+export function setFollowUpsDateOverride(
+  params: URLSearchParams,
+  dateFrom: string | undefined,
+  dateTo: string | undefined
+): void {
+  if (dateFrom) params.set('dateFrom', dateFrom);
+  else params.delete('dateFrom');
+  if (dateTo) params.set('dateTo', dateTo);
+  else params.delete('dateTo');
+  if (dateFrom || dateTo) params.set('followUpsDateOverride', '1');
+  else params.delete('followUpsDateOverride');
+}
+
+export function sanitizeFollowUpsHistoryQuery(
+  pathname: string,
+  query: string,
+  isHistoryReturn: boolean
+): URLSearchParams | undefined {
+  if (!isHistoryReturn || !/^\/dashboard\/follow-ups(?:\/|$)/.test(pathname)) return undefined;
+  const params = new URLSearchParams(query);
+  if (params.get('followUpsDateOverride') !== '1') return undefined;
+
+  for (const key of [
+    'dateFrom',
+    'dateTo',
+    'followUpsDateFrom',
+    'followUpsDateTo',
+    'followUpsDateOverride'
+  ]) {
+    params.delete(key);
+  }
+  return params;
+}
+
 type CrmPage = 'leads' | 'conversations' | 'follow-ups';
 
 function crmPageForPath(path: string): CrmPage | undefined {
@@ -126,6 +160,20 @@ export function dashboardNavigationHref(
       params.delete(overrideKey);
       params.delete(fromKey);
       params.delete(toKey);
+    }
+  }
+
+  if (currentPage === 'follow-ups' && targetPage !== currentPage) {
+    for (const [key, value] of current) {
+      if ([
+        'range',
+        'dateFrom',
+        'dateTo',
+        'followUpsDateFrom',
+        'followUpsDateTo',
+        'followUpsDateOverride'
+      ].includes(key)) continue;
+      if (!params.has(key)) params.set(key, value);
     }
   }
 

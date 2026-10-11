@@ -79,6 +79,28 @@ export function getFollowUpGroups(
   };
 }
 
+export function reconcileTodayFollowUps(
+  todayFollowUps: FollowUp[],
+  updatedFollowUp: FollowUp,
+  now: Date
+): FollowUp[] {
+  const withoutUpdated = todayFollowUps.filter(item => item.id !== updatedFollowUp.id);
+  const isPendingToday = updatedFollowUp.status === 'PENDING'
+    && new Date(updatedFollowUp.scheduledAt).getTime() >= now.getTime()
+    && isSameBusinessDay(updatedFollowUp.scheduledAt, now);
+  return isPendingToday ? [...withoutUpdated, updatedFollowUp] : withoutUpdated;
+}
+
+export async function applySuccessfulFollowUpMutation(
+  mutate: () => Promise<FollowUp>,
+  onSuccess: (updatedFollowUp: FollowUp) => void,
+  refresh: () => Promise<void>
+): Promise<void> {
+  const updatedFollowUp = await mutate();
+  onSuccess(updatedFollowUp);
+  await refresh();
+}
+
 export class LatestRequestGuard {
   private generation = 0;
 
@@ -431,9 +453,18 @@ function FollowUpsPageContent() {
 
   const action = async (id: string, actionName: 'complete' | 'cancel') => {
     try {
-      const data = await fetchApi(`/admin/follow-ups/${id}/${actionName}`, { method: 'POST' });
-      setFollowUps(current => current.map(item => item.id === id ? data.followUp : item));
-      await loadRef.current();
+      await applySuccessfulFollowUpMutation(
+        async () => {
+          const data = await fetchApi(`/admin/follow-ups/${id}/${actionName}`, { method: 'POST' });
+          return data.followUp;
+        },
+        updatedFollowUp => {
+          const reconciledAt = new Date();
+          setTodayFollowUps(current => reconcileTodayFollowUps(current, updatedFollowUp, reconciledAt));
+          setFollowUps(current => current.map(item => item.id === id ? updatedFollowUp : item));
+        },
+        () => loadRef.current()
+      );
     } catch (error) {
       setError(getApiErrorMessage(error, 'The follow-up could not be updated. Please try again.'));
     }
@@ -441,12 +472,21 @@ function FollowUpsPageContent() {
 
   const reschedule = async (id: string, nextDate: string, updatedNote: string) => {
     try {
-      const data = await fetchApi(`/admin/follow-ups/${id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ scheduledAt: nextDate, note: updatedNote })
-      });
-      setFollowUps(current => current.map(item => item.id === id ? data.followUp : item));
-      await loadRef.current();
+      await applySuccessfulFollowUpMutation(
+        async () => {
+          const data = await fetchApi(`/admin/follow-ups/${id}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ scheduledAt: nextDate, note: updatedNote })
+          });
+          return data.followUp;
+        },
+        updatedFollowUp => {
+          const reconciledAt = new Date();
+          setTodayFollowUps(current => reconcileTodayFollowUps(current, updatedFollowUp, reconciledAt));
+          setFollowUps(current => current.map(item => item.id === id ? updatedFollowUp : item));
+        },
+        () => loadRef.current()
+      );
     } catch (error) {
       setError(getApiErrorMessage(error, 'The follow-up could not be rescheduled. Please try again.'));
     }

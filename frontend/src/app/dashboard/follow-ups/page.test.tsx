@@ -2,7 +2,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { FollowUp } from '@/types';
 import { getCustomDateBounds, getDashboardDateBounds } from '@/lib/dashboardDateRange';
-import { getFollowUpGroups, LatestRequestGuard } from './page';
+import {
+  applySuccessfulFollowUpMutation,
+  getFollowUpGroups,
+  LatestRequestGuard,
+  reconcileTodayFollowUps
+} from './page';
 
 function makeFollowUp(
   id: string,
@@ -34,6 +39,87 @@ test('Today count and list use pending records from the Asia/Kolkata business da
   const groups = getFollowUpGroups([], todayRecords, now);
   assert.deepStrictEqual(groups.today.map(item => item.id), ['today']);
   assert.strictEqual(groups.today.length, 1);
+});
+
+test('successful completion and cancellation remove only the affected Today reminder', () => {
+  const now = new Date('2026-10-11T06:30:00.000Z');
+  const current = [
+    makeFollowUp('completed-target', 'PENDING', '2026-10-11T12:30:00.000Z'),
+    makeFollowUp('cancelled-target', 'PENDING', '2026-10-11T13:30:00.000Z'),
+    makeFollowUp('unrelated', 'PENDING', '2026-10-11T14:30:00.000Z')
+  ];
+  const completed = reconcileTodayFollowUps(
+    current,
+    makeFollowUp('completed-target', 'COMPLETED', '2026-10-11T12:30:00.000Z'),
+    now
+  );
+  const cancelled = reconcileTodayFollowUps(
+    completed,
+    makeFollowUp('cancelled-target', 'CANCELLED', '2026-10-11T13:30:00.000Z'),
+    now
+  );
+
+  assert.deepStrictEqual(cancelled.map(item => item.id), ['unrelated']);
+});
+
+test('rescheduling reconciles Today by pending status, current instant, and IST business day', () => {
+  const now = new Date('2026-10-11T06:30:00.000Z');
+  const oldTodayEntry = makeFollowUp('rescheduled', 'PENDING', '2026-10-11T07:00:00.000Z');
+  const unrelated = makeFollowUp('unrelated', 'PENDING', '2026-10-11T08:00:00.000Z');
+
+  const intoToday = reconcileTodayFollowUps(
+    [oldTodayEntry, unrelated],
+    makeFollowUp('rescheduled', 'PENDING', '2026-10-11T12:30:00.000Z'),
+    now
+  );
+  assert.deepStrictEqual(intoToday.map(item => item.id), ['unrelated', 'rescheduled']);
+
+  const outOfToday = reconcileTodayFollowUps(
+    intoToday,
+    makeFollowUp('rescheduled', 'PENDING', '2026-10-11T18:31:00.000Z'),
+    now
+  );
+  assert.deepStrictEqual(outOfToday.map(item => item.id), ['unrelated']);
+
+  const past = reconcileTodayFollowUps(
+    [oldTodayEntry, unrelated],
+    makeFollowUp('rescheduled', 'PENDING', '2026-10-11T06:29:00.000Z'),
+    now
+  );
+  assert.deepStrictEqual(past.map(item => item.id), ['unrelated']);
+
+  const resolved = reconcileTodayFollowUps(
+    [oldTodayEntry, unrelated],
+    makeFollowUp('rescheduled', 'COMPLETED', '2026-10-11T12:30:00.000Z'),
+    now
+  );
+  assert.deepStrictEqual(resolved.map(item => item.id), ['unrelated']);
+});
+
+test('successful reconciliation remains applied when the subsequent refresh fails', async () => {
+  const now = new Date('2026-10-11T06:30:00.000Z');
+  const updated = makeFollowUp('rescheduled', 'PENDING', '2026-10-11T12:30:00.000Z');
+  let today = [makeFollowUp('rescheduled', 'PENDING', '2026-10-11T07:00:00.000Z')];
+
+  await assert.rejects(applySuccessfulFollowUpMutation(
+    async () => updated,
+    record => { today = reconcileTodayFollowUps(today, record, now); },
+    async () => { throw new Error('refresh failed'); }
+  ), /refresh failed/);
+  assert.deepStrictEqual(today, [updated]);
+});
+
+test('a failed mutation does not reconcile Today or start a refresh', async () => {
+  let reconciled = false;
+  let refreshed = false;
+
+  await assert.rejects(applySuccessfulFollowUpMutation(
+    async () => { throw new Error('mutation failed'); },
+    () => { reconciled = true; },
+    async () => { refreshed = true; }
+  ), /mutation failed/);
+  assert.strictEqual(reconciled, false);
+  assert.strictEqual(refreshed, false);
 });
 
 test('Upcoming follows the displayed range while resolved statuses retain in-range records', () => {

@@ -9,6 +9,7 @@ import {
   dateInputBounds,
   parseDashboardRange,
   resolveDateBounds,
+  setFollowUpsDateOverride,
   serializeCustomDateRange,
   validateCustomDateRange
 } from '@/lib/dashboardDateRange';
@@ -53,15 +54,25 @@ export function useDashboardDateFilter() {
   const setDate = useCallback((key: 'dateFrom' | 'dateTo', value: string) => {
     const next = new URLSearchParams(query);
     const bound = dateInputBounds(value, key === 'dateTo');
-    if (bound) next.set(key, bound);
-    else next.delete(key);
+    const nextBounds = {
+      dateFrom: key === 'dateFrom' ? bound : next.get('dateFrom') ?? undefined,
+      dateTo: key === 'dateTo' ? bound : next.get('dateTo') ?? undefined
+    };
     if (pathname === '/dashboard/follow-ups' && next.get('filter') === 'today') {
       next.delete('filter');
     }
     if (!hasOverride) {
       const otherKey = key === 'dateFrom' ? 'dateTo' : 'dateFrom';
       const otherBound = otherKey === 'dateFrom' ? bounds.dateFrom : bounds.dateTo;
-      if (otherBound) next.set(otherKey, otherBound);
+      if (otherBound) nextBounds[otherKey] = otherBound;
+    }
+    if (pathname === '/dashboard/follow-ups') {
+      setFollowUpsDateOverride(next, nextBounds.dateFrom, nextBounds.dateTo);
+    } else {
+      if (nextBounds.dateFrom) next.set('dateFrom', nextBounds.dateFrom);
+      else next.delete('dateFrom');
+      if (nextBounds.dateTo) next.set('dateTo', nextBounds.dateTo);
+      else next.delete('dateTo');
     }
     updateQuery(next);
   }, [bounds.dateFrom, bounds.dateTo, hasOverride, pathname, query, updateQuery]);

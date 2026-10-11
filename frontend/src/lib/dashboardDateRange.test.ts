@@ -15,6 +15,8 @@ import {
   LeadPipelineStatus,
   parseDashboardRange,
   resolveDateBounds,
+  sanitizeFollowUpsHistoryQuery,
+  setFollowUpsDateOverride,
   serializeCustomDateRange,
   validateCustomDateRange
 } from './dashboardDateRange';
@@ -209,6 +211,7 @@ test('leaving Follow-ups drops its page override and return uses the shared rang
     'current_month',
     '/dashboard/follow-ups',
     'range=current_month&dateFrom=2026-09-01&dateTo=2026-10-01'
+      + '&followUpsDateOverride=1&tab=today&filter=today&keep=1'
   );
   const dashboardParams = new URL(toDashboard, 'https://example.test').searchParams;
   assert.strictEqual(dashboardParams.get('range'), 'current_month');
@@ -216,6 +219,10 @@ test('leaving Follow-ups drops its page override and return uses the shared rang
   assert.strictEqual(dashboardParams.get('dateTo'), null);
   assert.strictEqual(dashboardParams.get('followUpsDateFrom'), null);
   assert.strictEqual(dashboardParams.get('followUpsDateTo'), null);
+  assert.strictEqual(dashboardParams.get('followUpsDateOverride'), null);
+  assert.strictEqual(dashboardParams.get('tab'), 'today');
+  assert.strictEqual(dashboardParams.get('filter'), 'today');
+  assert.strictEqual(dashboardParams.get('keep'), '1');
 
   const backToFollowUps = dashboardNavigationHref(
     '/dashboard/follow-ups',
@@ -253,6 +260,81 @@ test('leaving Follow-ups drops its page override and return uses the shared rang
   assert.strictEqual(customFollowUpsParams.get('customDateFrom'), '2026-08-01');
   assert.strictEqual(customFollowUpsParams.get('customDateTo'), '2026-08-10');
   assert.strictEqual(customFollowUpsParams.has('followUpsDateFrom'), false);
+});
+
+test('Follow-ups date selection writes changed bounds and its ownership marker together', () => {
+  const params = new URLSearchParams('range=current_month&filter=upcoming&keep=1');
+  setFollowUpsDateOverride(params, '2026-09-01T00:00:00.000Z', '2026-10-01T00:00:00.000Z');
+  assert.deepStrictEqual([...params], [
+    ['range', 'current_month'],
+    ['filter', 'upcoming'],
+    ['keep', '1'],
+    ['dateFrom', '2026-09-01T00:00:00.000Z'],
+    ['dateTo', '2026-10-01T00:00:00.000Z'],
+    ['followUpsDateOverride', '1']
+  ]);
+});
+
+test('history-return sanitization removes only marked Follow-ups date bounds', () => {
+  const query = 'range=custom&customDateFrom=2026-08-01&customDateTo=2026-08-10'
+    + '&dateFrom=2026-09-01&dateTo=2026-09-30&followUpsDateFrom=old-from'
+    + '&followUpsDateTo=old-to&followUpsDateOverride=1&tab=today&leadId=lead-1&keep=1';
+  const sanitized = sanitizeFollowUpsHistoryQuery('/dashboard/follow-ups', query, true);
+
+  assert.ok(sanitized);
+  assert.strictEqual(sanitized.get('range'), 'custom');
+  assert.strictEqual(sanitized.get('customDateFrom'), '2026-08-01');
+  assert.strictEqual(sanitized.get('customDateTo'), '2026-08-10');
+  assert.strictEqual(sanitized.get('tab'), 'today');
+  assert.strictEqual(sanitized.get('leadId'), 'lead-1');
+  assert.strictEqual(sanitized.get('keep'), '1');
+  for (const key of ['dateFrom', 'dateTo', 'followUpsDateFrom', 'followUpsDateTo', 'followUpsDateOverride']) {
+    assert.strictEqual(sanitized.has(key), false);
+  }
+});
+
+test('direct loads and refreshes preserve marked overrides; unmarked URLs are unchanged', () => {
+  const marked = 'range=last_7_days&dateFrom=2026-09-01&dateTo=2026-09-07&followUpsDateOverride=1';
+  assert.strictEqual(
+    sanitizeFollowUpsHistoryQuery('/dashboard/follow-ups', marked, false),
+    undefined
+  );
+  assert.strictEqual(
+    sanitizeFollowUpsHistoryQuery('/dashboard/follow-ups', 'range=last_7_days&dateFrom=2026-09-01', true),
+    undefined
+  );
+  assert.strictEqual(
+    sanitizeFollowUpsHistoryQuery('/dashboard/leads', marked, true),
+    undefined
+  );
+});
+
+test('simulated Back and Forward sanitizes a marked Follow-ups history entry once', () => {
+  const history = [
+    '/dashboard/follow-ups?range=last_7_days&dateFrom=2026-09-01&dateTo=2026-09-07&followUpsDateOverride=1&keep=1',
+    '/dashboard?range=last_7_days&keep=1'
+  ];
+  let index = 1;
+
+  index -= 1;
+  const backEntry = new URL(history[index], 'https://example.test');
+  const backQuery = sanitizeFollowUpsHistoryQuery(backEntry.pathname, backEntry.search, true);
+  assert.ok(backQuery);
+  history[index] = `${backEntry.pathname}?${backQuery.toString()}`;
+
+  const sanitizedEntry = new URL(history[index], 'https://example.test');
+  assert.strictEqual(sanitizedEntry.searchParams.get('range'), 'last_7_days');
+  assert.strictEqual(sanitizedEntry.searchParams.get('keep'), '1');
+  assert.strictEqual(sanitizedEntry.searchParams.has('followUpsDateOverride'), false);
+  assert.strictEqual(sanitizedEntry.searchParams.has('dateFrom'), false);
+
+  index += 1;
+  assert.strictEqual(new URL(history[index], 'https://example.test').pathname, '/dashboard');
+  index -= 1;
+  assert.strictEqual(
+    new URL(history[index], 'https://example.test').searchParams.has('followUpsDateOverride'),
+    false
+  );
 });
 
 test('dashboard KPI, service, and status links are fresh and carry only intended filters', () => {
