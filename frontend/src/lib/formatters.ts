@@ -31,6 +31,21 @@ export function formatPhoneDisplay(phone: string): string {
   return phone;
 }
 
+export function formatPreferredChannel(value?: string | null): string {
+  if (value === undefined || value === null || value.trim() === '') return '—';
+
+  const normalizedValue = value.trim();
+  const channels: Record<string, string> = {
+    '1': 'WhatsApp',
+    '2': 'Phone Call',
+    '3': 'Email',
+    '4': 'Online Consultation'
+  };
+  return Object.prototype.hasOwnProperty.call(channels, normalizedValue)
+    ? channels[normalizedValue]
+    : `Unknown (${normalizedValue})`;
+}
+
 export function formatStepDisplay(stepId?: string | null): { service?: string; step: string } {
   if (!stepId || stepId === 'start' || stepId === 'menu') {
     return { service: 'General', step: 'Main menu' };

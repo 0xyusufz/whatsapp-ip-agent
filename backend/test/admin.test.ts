@@ -730,6 +730,20 @@ test.describe('Admin API', () => {
 
     const decoded = body.lead.decodedAnswers.find((d: any) => d.questionId === 'patent_type');
     assert.strictEqual(decoded.displayValue, 'Pharmaceutical');
+    assert.deepStrictEqual(
+      body.lead.decodedAnswers.map((answer: any) => answer.questionId),
+      ['patent_type']
+    );
+
+    const statusRes = await injectAdmin({
+      method: 'PATCH',
+      url: `/admin/leads/${leadId}/status`,
+      headers: { cookie: validCookie },
+      payload: { status: 'CONTACTED' }
+    });
+    assert.strictEqual(statusRes.statusCode, 200);
+    const statusBody = JSON.parse(statusRes.payload);
+    assert.deepStrictEqual(statusBody.lead.decodedAnswers, body.lead.decodedAnswers);
   });
 
   test('5b. GET /admin/leads includes latest CRM activity and earliest pending follow-up', async () => {

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert';
-import { decodeAnswers } from '../src/engine/answerDecoder';
+import { decodeAnswers, decodeLeadDisplayAnswers } from '../src/engine/answerDecoder';
 
 test.describe('Answer Decoder', () => {
   test('1. Choice answers are decoded to labels', () => {
@@ -89,5 +89,164 @@ test.describe('Answer Decoder', () => {
 
     assert.strictEqual(decoded.length, 1);
     assert.strictEqual(decoded[0].questionId, 'shared_name');
+  });
+
+  test('Lead display follows the Patent flow and hides matching profile fields', () => {
+    const answers = {
+      shared_comm: '1',
+      patent_desc: 'My invention description',
+      shared_city: 'Bhubaneswar',
+      patent_service: '2',
+      main_menu: '1',
+      shared_name: 'Taylor',
+      patent_stage: '4',
+      shared_org: 'Example Labs',
+      shared_email: 'taylor@example.test',
+      patent_type: '3',
+      flowType: 'patent'
+    };
+    const decoded = decodeLeadDisplayAnswers(answers, {
+      flowType: 'patent',
+      name: 'Taylor',
+      organization: 'Example Labs',
+      email: 'taylor@example.test',
+      city: 'Bhubaneswar',
+      preferredComm: '1'
+    });
+
+    assert.deepStrictEqual(decoded.map(answer => answer.questionId), [
+      'patent_type',
+      'patent_stage',
+      'patent_service',
+      'patent_desc'
+    ]);
+    assert.deepStrictEqual(decoded.map(answer => answer.displayValue), [
+      'Chemical',
+      'Experimental results or data available',
+      'Patent Drafting & Filing',
+      'My invention description'
+    ]);
+    assert.strictEqual(decoded.length, 4);
+    assert.ok(decoded.every(answer => !/^(?:Q\d+|\d+)\.\s/.test(answer.questionLabel)));
+  });
+
+  test('Lead display moves matching conditional phone-time answer to the profile detail', () => {
+    const answers = {
+      shared_phone_time: 'Tuesday afternoon',
+      shared_comm: '2',
+      trademark_class: '9',
+      trademark_service: '3',
+      trademark_usage: '1',
+      shared_city: 'Boston',
+      trademark_desc: 'Consumer software',
+      main_menu: '2',
+      shared_name: 'Jordan',
+      trademark_what: '1',
+      flowType: 'trademark'
+    };
+    const decoded = decodeLeadDisplayAnswers(answers, {
+      flowType: 'trademark',
+      name: 'Jordan',
+      city: 'Boston',
+      preferredComm: '2',
+      phoneCallTime: 'Tuesday afternoon'
+    });
+
+    assert.deepStrictEqual(decoded.map(answer => answer.questionId), [
+      'trademark_what',
+      'trademark_desc',
+      'trademark_usage',
+      'trademark_service',
+      'trademark_class'
+    ]);
+    assert.ok(!decoded.some(answer => answer.questionId === 'shared_phone_time'));
+
+    const unmatched = decodeLeadDisplayAnswers(answers, {
+      flowType: 'trademark',
+      preferredComm: '2'
+    });
+    assert.strictEqual(
+      unmatched.find(answer => answer.questionId === 'shared_phone_time')?.displayValue,
+      'Tuesday afternoon'
+    );
+
+    const otherChannel = decodeLeadDisplayAnswers(answers, {
+      flowType: 'trademark',
+      preferredComm: '1',
+      phoneCallTime: 'Tuesday afternoon'
+    });
+    assert.strictEqual(
+      otherChannel.find(answer => answer.questionId === 'shared_phone_time')?.displayValue,
+      'Tuesday afternoon'
+    );
+  });
+
+  test('Lead display follows Design, Copyright, and Not sure service paths', () => {
+    const cases = [
+      {
+        flowType: 'design',
+        answers: {
+          design_assistance: '1',
+          design_product: 'A lamp',
+          design_disclosure: '1',
+          design_distinctive: '2'
+        },
+        expected: ['design_product', 'design_distinctive', 'design_disclosure', 'design_assistance']
+      },
+      {
+        flowType: 'copyright',
+        answers: {
+          copyright_assistance: '1',
+          copyright_type: '6',
+          copyright_completion: '2'
+        },
+        expected: ['copyright_type', 'copyright_completion', 'copyright_assistance']
+      },
+      {
+        flowType: 'notsure',
+        answers: { notsure_desc: 'I need help identifying the right protection.' },
+        expected: ['notsure_desc']
+      }
+    ];
+
+    for (const item of cases) {
+      const decoded = decodeLeadDisplayAnswers(item.answers, { flowType: item.flowType });
+      assert.deepStrictEqual(decoded.map(answer => answer.questionId), item.expected, item.flowType);
+    }
+  });
+
+  test('Lead display preserves mismatched profile answers, off-path answers, and legacy keys', () => {
+    const decoded = decodeLeadDisplayAnswers({
+      legacy_field: 'legacy value',
+      trademark_what: '1',
+      shared_org: 'New Organization',
+      patent_type: '2',
+      flowType: 'patent'
+    }, {
+      flowType: 'patent',
+      organization: 'Profile Organization'
+    });
+
+    assert.deepStrictEqual(decoded.map(answer => answer.questionId), [
+      'patent_type',
+      'shared_org',
+      'legacy_field',
+      'trademark_what'
+    ]);
+    assert.strictEqual(decoded.find(answer => answer.questionId === 'legacy_field')?.displayValue, 'legacy value');
+    assert.strictEqual(decoded.find(answer => answer.questionId === 'shared_org')?.displayValue, 'New Organization');
+    assert.strictEqual(decoded.find(answer => answer.questionId === 'trademark_what')?.displayValue, 'Brand Name');
+  });
+
+  test('Lead display retains all answers when service path is unknown and strips only numbering prefixes', () => {
+    const decoded = decodeLeadDisplayAnswers({
+      '2. legacy numbered key': 'legacy answer',
+      shared_name: 'A name',
+      flowType: 'unknown'
+    }, { flowType: 'unknown' });
+
+    assert.deepStrictEqual(decoded.map(answer => answer.questionId), ['2. legacy numbered key', 'shared_name']);
+    assert.strictEqual(decoded[0].questionLabel, 'legacy numbered key');
+    assert.strictEqual(decoded[1].questionLabel, 'Your Name:');
   });
 });

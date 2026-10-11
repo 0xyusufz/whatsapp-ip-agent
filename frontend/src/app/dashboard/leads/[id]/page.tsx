@@ -4,7 +4,7 @@ import { FormEvent, Suspense, useEffect, useState, use } from 'react';
 import { Activity, FollowUp, InternalNote, Lead, LeadStatus } from '@/types';
 import { fetchApi } from '@/lib/api';
 import Link from 'next/link';
-import { formatPhoneDisplay } from '@/lib/formatters';
+import { formatPhoneDisplay, formatPreferredChannel } from '@/lib/formatters';
 import CustomSelect, { SelectOption } from '@/components/CustomSelect';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { dashboardNavigationHref, parseDashboardRange } from '@/lib/dashboardDateRange';
@@ -81,6 +81,7 @@ function LeadDetailContent({ params }: { params: Promise<{ id: string }> }) {
   const [noteSaving, setNoteSaving] = useState(false);
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [phoneCallTimeExpandedForLead, setPhoneCallTimeExpandedForLead] = useState<string | null>(null);
 
   useEffect(() => {
     const loadLead = async () => {
@@ -226,6 +227,10 @@ function LeadDetailContent({ params }: { params: Promise<{ id: string }> }) {
     .filter(followUp => followUp.status === 'PENDING')
     .sort((a, b) => new Date(a.scheduledAt).getTime() - new Date(b.scheduledAt).getTime())[0];
   const scheduleFollowUpHref = navigationHref('/dashboard/follow-ups', { leadId: lead.id });
+  const hasPhoneCallTime = lead.preferredComm?.trim() === '2' &&
+    typeof lead.phoneCallTime === 'string' &&
+    lead.phoneCallTime.trim().length > 0;
+  const isPhoneCallTimeExpanded = phoneCallTimeExpandedForLead === lead.id;
 
   return (
     <div className="page-container formal-lead-page">
@@ -266,22 +271,6 @@ function LeadDetailContent({ params }: { params: Promise<{ id: string }> }) {
             </div>
 
             <h1 className="formal-lead-title">{lead.name || 'Unnamed Lead'}</h1>
-
-            <div className="formal-meta-line-sub">
-              {lead.organization && (
-                <span className="formal-meta-item">
-                  <strong>Organization:</strong> {lead.organization}
-                </span>
-              )}
-              {lead.city && (
-                <span className="formal-meta-item">
-                  <strong>Location:</strong> {lead.city}
-                </span>
-              )}
-              <span className="formal-meta-item">
-                <strong>Ingested:</strong> {formatDate(lead.createdAt)}
-              </span>
-            </div>
           </div>
         </div>
 
@@ -363,10 +352,6 @@ function LeadDetailContent({ params }: { params: Promise<{ id: string }> }) {
                   </span>
                 </div>
 
-                <div className="formal-spec-row">
-                  <span className="formal-spec-key">Record ID</span>
-                  <span className="formal-spec-val">{lead.id}</span>
-                </div>
               </div>
 
               {/* Column 2: Ingestion & Contact Window */}
@@ -385,12 +370,32 @@ function LeadDetailContent({ params }: { params: Promise<{ id: string }> }) {
 
                 <div className="formal-spec-row">
                   <span className="formal-spec-key">Preferred Channel</span>
-                  <span className="formal-spec-val">{lead.preferredComm || 'WhatsApp'}</span>
-                </div>
-
-                <div className="formal-spec-row">
-                  <span className="formal-spec-key">Contact Window</span>
-                  <span className="formal-spec-val">{lead.phoneCallTime || 'Office hours'}</span>
+                  <div className="formal-channel-detail">
+                    <span className="formal-spec-val">{formatPreferredChannel(lead.preferredComm)}</span>
+                    {hasPhoneCallTime && (
+                      <>
+                        <button
+                          type="button"
+                          className="formal-channel-toggle"
+                          aria-expanded={isPhoneCallTimeExpanded}
+                          aria-controls="preferred-phone-call-time"
+                          onClick={() => setPhoneCallTimeExpandedForLead(
+                            isPhoneCallTimeExpanded ? null : lead.id
+                          )}
+                        >
+                          {isPhoneCallTimeExpanded ? 'Hide preferred time' : 'Show preferred time'}
+                          <span aria-hidden="true">{isPhoneCallTimeExpanded ? ' ▴' : ' ▾'}</span>
+                        </button>
+                        <span
+                          id="preferred-phone-call-time"
+                          className="formal-phone-call-time"
+                          hidden={!isPhoneCallTimeExpanded}
+                        >
+                          {lead.phoneCallTime}
+                        </span>
+                      </>
+                    )}
+                  </div>
                 </div>
 
                 <div className="formal-spec-row">
@@ -420,12 +425,11 @@ function LeadDetailContent({ params }: { params: Promise<{ id: string }> }) {
                 {lead.decodedAnswers.map((answer, index) => {
                   const itemKey = `${answer.questionId}-${index}`;
                   const answerVal = answer.displayValue || answer.rawValue || '—';
-                  const padIndex = (index + 1).toString().padStart(2, '0');
                   return (
                     <div className="formal-qa-item" key={itemKey}>
                       <div className="formal-qa-header">
                         <span className="formal-qa-label">
-                          {padIndex}. {answer.questionLabel}
+                          {answer.questionLabel}
                         </span>
                         <button
                           type="button"

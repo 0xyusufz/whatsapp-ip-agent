@@ -12,7 +12,7 @@ import {
   LEAD_SORT_ORDERS,
   AdminLeadStatus
 } from '../services/adminLeadService';
-import { decodeAnswers } from '../engine/answerDecoder';
+import { decodeLeadDisplayAnswers } from '../engine/answerDecoder';
 import {
   adminFollowUpService,
   FollowUpFilter,
@@ -248,7 +248,7 @@ const adminRoutes: FastifyPluginAsync = async (server: FastifyInstance) => {
       }
 
       // Add decoded answers
-      const decodedAnswers = decodeAnswers(lead.answers as any);
+      const decodedAnswers = decodeLeadDisplayAnswers(lead.answers as any, lead);
       const { answers, conversation, ...leadWithoutAnswers } = lead;
       return {
         lead: {
@@ -336,7 +336,12 @@ const adminRoutes: FastifyPluginAsync = async (server: FastifyInstance) => {
       try {
         const lead = await adminLeadService.updateLeadStatus(id, status);
         const { answers, ...leadWithoutAnswers } = lead;
-        return { lead: { ...leadWithoutAnswers, decodedAnswers: decodeAnswers(answers as any) } };
+        return {
+          lead: {
+            ...leadWithoutAnswers,
+            decodedAnswers: decodeLeadDisplayAnswers(answers as any, lead)
+          }
+        };
       } catch (error: any) {
         if (error?.code === 'P2025') {
           return reply.status(404).send({ error: 'Lead not found' });
