@@ -101,6 +101,7 @@ export function dashboardNavigationHref(
   }
 
   for (const page of ['leads', 'conversations', 'follow-ups'] as const) {
+    if (page === 'follow-ups' && currentPage === page && targetPage !== page) continue;
     for (const bound of ['dateFrom', 'dateTo', 'dateOverride'] as const) {
       const key = scopedDateKey(page, bound);
       const value = current.get(key);
@@ -113,14 +114,15 @@ export function dashboardNavigationHref(
     const overrideKey = scopedDateKey(currentPage, 'dateOverride');
     const fromKey = scopedDateKey(currentPage, 'dateFrom');
     const toKey = scopedDateKey(currentPage, 'dateTo');
-    if (hasOverride) {
+    const leavingFollowUps = currentPage === 'follow-ups' && targetPage !== currentPage;
+    if (hasOverride && !leavingFollowUps) {
       params.set(overrideKey, '1');
       for (const bound of ['dateFrom', 'dateTo'] as const) {
         const key = bound === 'dateFrom' ? fromKey : toKey;
         if (current.has(bound)) params.set(key, current.get(bound)!);
         else params.delete(key);
       }
-    } else {
+    } else if (!hasOverride || leavingFollowUps) {
       params.delete(overrideKey);
       params.delete(fromKey);
       params.delete(toKey);

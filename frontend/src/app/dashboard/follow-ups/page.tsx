@@ -1,8 +1,8 @@
 "use client";
 
-import { FormEvent, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { FormEvent, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { useSearchParams } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { fetchApi, getApiErrorMessage } from '@/lib/api';
 import { FollowUp, Lead, LeadsResponse } from '@/types';
 import DateTimePicker from '@/components/DateTimePicker';
@@ -11,6 +11,32 @@ import DatePicker from '@/components/DatePicker';
 import { useDashboardDateFilter } from '@/hooks/useDashboardDateFilter';
 import { formatBusinessDateTime, getBusinessDayBounds, getFollowUpLeadId, getFollowUpLeadSelection, isSameBusinessDay } from '@/lib/dashboardDateRange';
 import { instantToIstWallClock, istWallClockToISOString } from '@/lib/followUpDateTime';
+
+const FOLLOW_UP_SECTIONS = [
+  { key: 'overdue', label: 'Overdue' },
+  { key: 'today', label: 'Today' },
+  { key: 'upcoming', label: 'Upcoming' },
+  { key: 'completed', label: 'Completed' },
+  { key: 'cancelled', label: 'Cancelled' }
+] as const;
+
+type FollowUpSectionKey = typeof FOLLOW_UP_SECTIONS[number]['key'];
+
+function FollowUpStatusIcon({ status }: { status: FollowUpSectionKey }) {
+  const paths: Record<FollowUpSectionKey, string> = {
+    overdue: 'M10 2.75 1.8 17h16.4L10 2.75Zm0 4.75v4.25m0 2.75h.01',
+    today: 'M6.5 2.75v2.5m7-2.5v2.5M3 8h14m-12.5-3h11A1.5 1.5 0 0 1 17 6.5v9A1.5 1.5 0 0 1 15.5 17h-11A1.5 1.5 0 0 1 3 15.5v-9A1.5 1.5 0 0 1 4.5 5Z',
+    upcoming: 'M10 2.5a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15Zm0 4v4l2.75 1.75',
+    completed: 'M10 2.5a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15Zm-3.5 7.5 2.5 2.5 5-5',
+    cancelled: 'M10 2.5a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15ZM7.5 7.5l5 5m0-5-5 5'
+  };
+
+  return (
+    <svg className="followups-status-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <path d={paths[status]} />
+    </svg>
+  );
+}
 
 function getInitials(name: string) {
   const clean = name.replace(/^(Dr\.|Mr\.|Ms\.|Mrs\.|Prof\.)\s*/i, '').trim();
@@ -31,6 +57,43 @@ function getDateTone(scheduledAt: string, isPending: boolean) {
   if (time < now.getTime()) return 'overdue';
   if (isSameBusinessDay(scheduledAt, now)) return 'today';
   return 'upcoming';
+}
+
+export function getFollowUpGroups(
+  followUps: FollowUp[],
+  todayFollowUps: FollowUp[],
+  now: Date
+) {
+  const nowTime = now.getTime();
+  return {
+    today: todayFollowUps.filter(item => item.status === 'PENDING'
+      && isSameBusinessDay(item.scheduledAt, now)
+      && new Date(item.scheduledAt).getTime() >= nowTime),
+    upcoming: followUps.filter(item => item.status === 'PENDING'
+      && new Date(item.scheduledAt).getTime() >= nowTime
+      && !isSameBusinessDay(item.scheduledAt, now)),
+    overdue: followUps.filter(item => item.status === 'PENDING'
+      && new Date(item.scheduledAt).getTime() < nowTime),
+    completed: followUps.filter(item => item.status === 'COMPLETED'),
+    cancelled: followUps.filter(item => item.status === 'CANCELLED')
+  };
+}
+
+export class LatestRequestGuard {
+  private generation = 0;
+
+  start() {
+    this.generation += 1;
+    return this.generation;
+  }
+
+  isCurrent(generation: number) {
+    return generation === this.generation;
+  }
+
+  invalidate() {
+    this.generation += 1;
+  }
 }
 
 function FollowUpCard({
@@ -239,11 +302,16 @@ function FollowUpCard({
 
 function FollowUpsPageContent() {
   const { bounds, inputs, hasOverride, setDate, clearOverride, navigationHref } = useDashboardDateFilter();
+  const router = useRouter();
+  const pathname = usePathname();
   const searchParams = useSearchParams();
   const pageFilter = searchParams.get('filter');
+  const requestedTab = searchParams.get('tab');
   const requestedLeadId = getFollowUpLeadId(searchParams);
-  const followUpFilter = pageFilter === 'today' ? 'today' : pageFilter === 'overdue' ? 'overdue' : undefined;
+  const selectedStatus = FOLLOW_UP_SECTIONS.find(section => section.key === requestedTab)?.key
+    ?? (pageFilter === 'today' ? 'today' : pageFilter === 'overdue' ? 'overdue' : 'upcoming');
   const [followUps, setFollowUps] = useState<FollowUp[]>([]);
+  const [todayFollowUps, setTodayFollowUps] = useState<FollowUp[]>([]);
   const [leads, setLeads] = useState<Lead[]>([]);
   const [loading, setLoading] = useState(true);
   const [formLoading, setFormLoading] = useState(true);
@@ -252,34 +320,47 @@ function FollowUpsPageContent() {
   const [leadId, setLeadId] = useState('');
   const [scheduledAt, setScheduledAt] = useState('');
   const [note, setNote] = useState('');
+  const loadGeneration = useRef(new LatestRequestGuard());
 
   const load = useCallback(async () => {
+    const generation = loadGeneration.current.start();
     setLoading(true);
     setError('');
     try {
       const params = new URLSearchParams();
-      if (followUpFilter === 'today') {
-        const todayBounds = getBusinessDayBounds(new Date());
-        params.set('filter', 'upcoming');
-        if (todayBounds.dateFrom) params.set('dateFrom', todayBounds.dateFrom);
-        if (todayBounds.dateTo) params.set('dateTo', todayBounds.dateTo);
-      } else {
-        if (followUpFilter === 'overdue') params.set('filter', 'overdue');
-        if (bounds.dateFrom) params.set('dateFrom', bounds.dateFrom);
-        if (bounds.dateTo) params.set('dateTo', bounds.dateTo);
-      }
+      if (bounds.dateFrom) params.set('dateFrom', bounds.dateFrom);
+      if (bounds.dateTo) params.set('dateTo', bounds.dateTo);
       const query = params.toString();
-      const data = await fetchApi(`/admin/follow-ups${query ? `?${query}` : ''}`);
+      const todayBounds = getBusinessDayBounds(new Date());
+      const todayParams = new URLSearchParams({ filter: 'upcoming' });
+      if (todayBounds.dateFrom) todayParams.set('dateFrom', todayBounds.dateFrom);
+      if (todayBounds.dateTo) todayParams.set('dateTo', todayBounds.dateTo);
+      const [data, todayData] = await Promise.all([
+        fetchApi(`/admin/follow-ups${query ? `?${query}` : ''}`),
+        fetchApi(`/admin/follow-ups?${todayParams.toString()}`)
+      ]);
+      if (!loadGeneration.current.isCurrent(generation)) return;
       setFollowUps(data.followUps || []);
+      setTodayFollowUps(todayData.followUps || []);
     } catch (error) {
-      setError(getApiErrorMessage(error, 'We could not load follow-ups. Please try again.'));
+      if (loadGeneration.current.isCurrent(generation)) {
+        setError(getApiErrorMessage(error, 'We could not load follow-ups. Please try again.'));
+      }
     } finally {
-      setLoading(false);
+      if (loadGeneration.current.isCurrent(generation)) setLoading(false);
     }
-  }, [bounds.dateFrom, bounds.dateTo, followUpFilter]);
+  }, [bounds.dateFrom, bounds.dateTo]);
+
+  const loadRef = useRef(load);
 
   useEffect(() => {
+    loadRef.current = load;
+  }, [load]);
+
+  useEffect(() => {
+    const generationGuard = loadGeneration.current;
     void load();
+    return () => generationGuard.invalidate();
   }, [load]);
 
   useEffect(() => {
@@ -314,16 +395,18 @@ function FollowUpsPageContent() {
     void loadLeads();
   }, [requestedLeadId]);
 
-  const groups = useMemo(() => {
-    const now = new Date();
-    const nowTime = now.getTime();
-    return {
-      today: followUps.filter(item => item.status === 'PENDING' && isSameBusinessDay(item.scheduledAt, now) && new Date(item.scheduledAt).getTime() >= nowTime),
-      upcoming: followUps.filter(item => item.status === 'PENDING' && new Date(item.scheduledAt).getTime() >= nowTime && !isSameBusinessDay(item.scheduledAt, now)),
-      overdue: followUps.filter(item => item.status === 'PENDING' && new Date(item.scheduledAt).getTime() < nowTime),
-      completed: followUps.filter(item => item.status === 'COMPLETED' || item.status === 'CANCELLED')
-    };
-  }, [followUps]);
+  const groupedFollowUps = useMemo(
+    () => getFollowUpGroups(followUps, todayFollowUps, new Date()),
+    [followUps, todayFollowUps]
+  );
+
+  const selectStatus = (status: FollowUpSectionKey) => {
+    const next = new URLSearchParams(searchParams.toString());
+    next.set('tab', status);
+    if (status === 'today' || status === 'overdue') next.set('filter', status);
+    else next.delete('filter');
+    router.replace(`${pathname}?${next.toString()}`, { scroll: false });
+  };
 
   const createFollowUp = async (event: FormEvent) => {
     event.preventDefault();
@@ -338,7 +421,7 @@ function FollowUpsPageContent() {
         method: 'POST',
         body: JSON.stringify({ leadId, scheduledAt: scheduledAtInstant, note })
       });
-      await load();
+      await loadRef.current();
       setScheduledAt('');
       setNote('');
     } catch (error) {
@@ -350,7 +433,7 @@ function FollowUpsPageContent() {
     try {
       const data = await fetchApi(`/admin/follow-ups/${id}/${actionName}`, { method: 'POST' });
       setFollowUps(current => current.map(item => item.id === id ? data.followUp : item));
-      await load();
+      await loadRef.current();
     } catch (error) {
       setError(getApiErrorMessage(error, 'The follow-up could not be updated. Please try again.'));
     }
@@ -363,79 +446,15 @@ function FollowUpsPageContent() {
         body: JSON.stringify({ scheduledAt: nextDate, note: updatedNote })
       });
       setFollowUps(current => current.map(item => item.id === id ? data.followUp : item));
-      await load();
+      await loadRef.current();
     } catch (error) {
       setError(getApiErrorMessage(error, 'The follow-up could not be rescheduled. Please try again.'));
     }
   };
 
-  const sectionMeta: Record<string, { tone: string; icon: React.ReactNode }> = {
-    Overdue: {
-      tone: 'overdue',
-      icon: (
-        <svg className="section-title-icon red" viewBox="0 0 20 20" fill="currentColor">
-          <path fillRule="evenodd" d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 2.98-1.742 2.98H4.42c-1.53 0-2.493-1.646-1.743-2.98l5.58-9.92zM11 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z" clipRule="evenodd" />
-        </svg>
-      )
-    },
-    Today: {
-      tone: 'today',
-      icon: (
-        <svg className="section-title-icon blue" viewBox="0 0 20 20" fill="currentColor">
-          <path fillRule="evenodd" d="M6 2a1 1 0 00-1 1v1H4a2 2 0 00-2 2v10a2 2 0 002 2h12a2 2 0 002-2V6a2 2 0 00-2-2h-1V3a1 1 0 10-2 0v1H7V3a1 1 0 00-1-1zm0 5a1 1 0 000 2h8a1 1 0 100-2H6z" clipRule="evenodd" />
-        </svg>
-      )
-    },
-    Upcoming: {
-      tone: 'upcoming',
-      icon: (
-        <svg className="section-title-icon slate" viewBox="0 0 20 20" fill="currentColor">
-          <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm1-12a1 1 0 10-2 0v4a1 1 0 00.293.707l2.828 2.829a1 1 0 101.415-1.415L11 9.586V6z" clipRule="evenodd" />
-        </svg>
-      )
-    },
-    'Completed and cancelled': {
-      tone: 'completed',
-      icon: (
-        <svg className="section-title-icon emerald" viewBox="0 0 20 20" fill="currentColor">
-          <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
-        </svg>
-      )
-    }
-  };
-
-  const renderSection = (title: string, items: FollowUp[]) => {
-    const meta = sectionMeta[title] || { tone: 'default', icon: null };
-    return (
-      <section className="followup-simple-section">
-        <div className="section-title-bar">
-          <div className="section-title-wrap">
-            {meta.icon}
-            <h2>{title}</h2>
-          </div>
-          <span className={`count-pill tone-${meta.tone}`}>{items.length}</span>
-        </div>
-
-        {items.length === 0 ? (
-          <div className="section-empty-box">
-            No {title.toLowerCase()} follow-ups.
-          </div>
-        ) : (
-          <div className="followup-grid">
-            {items.map(item => (
-              <FollowUpCard
-                key={item.id}
-                followUp={item}
-                navigationHref={navigationHref}
-                onAction={action}
-                onReschedule={reschedule}
-              />
-            ))}
-          </div>
-        )}
-      </section>
-    );
-  };
+  const selectedSection = FOLLOW_UP_SECTIONS.find(section => section.key === selectedStatus)
+    ?? FOLLOW_UP_SECTIONS[2];
+  const selectedItems = groupedFollowUps[selectedStatus];
 
   const leadOptions = useMemo(
     () =>
@@ -450,22 +469,13 @@ function FollowUpsPageContent() {
   return (
     <div className="page-container followups-clean-page">
       <header className="page-header">
-        <div>
+        <div className="followups-heading-copy">
           <p className="eyebrow">Workspace</p>
           <h1>Follow-ups</h1>
           <p className="page-subtitle">Keep track of client conversations and scheduled reminders.</p>
         </div>
-        <span className="record-count">{followUps.length} records</span>
-      </header>
-
-      {followUpFilter === 'today' ? (
-        <div className="leads-filter-card panel">
-          <p className="page-subtitle">Today filter active · Showing follow-ups for the Asia/Kolkata calendar day, independent of the selected date range.</p>
-          {hasOverride && <button type="button" className="leads-reset-btn" onClick={clearOverride}>Use Dashboard date range</button>}
-        </div>
-      ) : (
-        <section className="leads-filter-card panel">
-          <div className="leads-filter-grid">
+        <div className="followups-date-filter">
+          <div className="followups-date-controls">
             <div className="leads-filter-col">
               <label className="leads-filter-label">From</label>
               <DatePicker value={inputs.dateFrom} onChange={value => setDate('dateFrom', value)} placeholder="From date" />
@@ -476,8 +486,13 @@ function FollowUpsPageContent() {
             </div>
             {hasOverride && <button type="button" className="leads-reset-btn" onClick={clearOverride}>Use Dashboard date range</button>}
           </div>
-        </section>
-      )}
+          {selectedStatus === 'today' && (
+            <p className="followups-date-note">
+              Today shortcut uses the Asia/Kolkata calendar day, independent of this date range.
+            </p>
+          )}
+        </div>
+      </header>
 
       {/* Schedule a reminder panel */}
       <section className="schedule-box">
@@ -540,11 +555,43 @@ function FollowUpsPageContent() {
       {loading ? (
         <div className="panel empty-state">Loading follow-ups...</div>
       ) : (
-        <div className="sections-container">
-          {renderSection('Overdue', groups.overdue)}
-          {renderSection('Today', groups.today)}
-          {renderSection('Upcoming', groups.upcoming)}
-          {renderSection('Completed and cancelled', groups.completed)}
+        <div className="followups-status-content">
+          <div className="followups-status-tabs" role="group" aria-label="Follow-up status">
+            {FOLLOW_UP_SECTIONS.map(section => (
+              <button
+                key={section.key}
+                type="button"
+                className={`followups-status-tab status-${section.key}${selectedStatus === section.key ? ' is-selected' : ''}`}
+                aria-pressed={selectedStatus === section.key}
+                onClick={() => selectStatus(section.key)}
+              >
+                <FollowUpStatusIcon status={section.key} />
+                <span>{section.label}</span>
+                <span className="followups-status-count">{groupedFollowUps[section.key].length}</span>
+              </button>
+            ))}
+          </div>
+
+          <section className="followup-simple-section" aria-labelledby="selected-followups-heading">
+            <div className="section-title-bar">
+              <h2 id="selected-followups-heading">{selectedSection.label}</h2>
+            </div>
+            {selectedItems.length === 0 ? (
+              <div className="section-empty-box">No {selectedSection.label.toLowerCase()} follow-ups.</div>
+            ) : (
+              <div className="followup-grid">
+                {selectedItems.map(item => (
+                  <FollowUpCard
+                    key={item.id}
+                    followUp={item}
+                    navigationHref={navigationHref}
+                    onAction={action}
+                    onReschedule={reschedule}
+                  />
+                ))}
+              </div>
+            )}
+          </section>
         </div>
       )}
     </div>

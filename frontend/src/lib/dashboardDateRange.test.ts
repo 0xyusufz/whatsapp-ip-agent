@@ -203,28 +203,56 @@ test('conversation override survives list-detail-list navigation', () => {
   assert.strictEqual(params.get('dateTo'), '2026-10-01');
 });
 
-test('follow-up override remains page-scoped when navigating to another CRM page', () => {
+test('leaving Follow-ups drops its page override and return uses the shared range', () => {
   const toDashboard = dashboardNavigationHref(
     '/dashboard',
-    'all_time',
+    'current_month',
     '/dashboard/follow-ups',
-    'range=all_time&dateFrom=2026-09-01&dateTo=2026-10-01'
+    'range=current_month&dateFrom=2026-09-01&dateTo=2026-10-01'
   );
   const dashboardParams = new URL(toDashboard, 'https://example.test').searchParams;
-  assert.strictEqual(dashboardParams.get('range'), 'all_time');
+  assert.strictEqual(dashboardParams.get('range'), 'current_month');
   assert.strictEqual(dashboardParams.get('dateFrom'), null);
-  assert.strictEqual(dashboardParams.get('followUpsDateFrom'), '2026-09-01');
+  assert.strictEqual(dashboardParams.get('dateTo'), null);
+  assert.strictEqual(dashboardParams.get('followUpsDateFrom'), null);
+  assert.strictEqual(dashboardParams.get('followUpsDateTo'), null);
 
-  const toLeads = dashboardNavigationHref(
-    '/dashboard/leads',
-    'all_time',
+  const backToFollowUps = dashboardNavigationHref(
+    '/dashboard/follow-ups',
+    'current_month',
     '/dashboard',
     dashboardParams.toString()
   );
-  const leadsParams = new URL(toLeads, 'https://example.test').searchParams;
-  assert.strictEqual(leadsParams.get('dateFrom'), null);
-  assert.strictEqual(leadsParams.get('dateTo'), null);
-  assert.strictEqual(leadsParams.get('followUpsDateFrom'), '2026-09-01');
+  const followUpsParams = new URL(backToFollowUps, 'https://example.test').searchParams;
+  assert.strictEqual(followUpsParams.get('range'), 'current_month');
+  assert.strictEqual(followUpsParams.get('dateFrom'), null);
+  assert.strictEqual(followUpsParams.get('dateTo'), null);
+  assert.strictEqual(followUpsParams.get('followUpsDateFrom'), null);
+  assert.strictEqual(followUpsParams.get('followUpsDateTo'), null);
+
+  const customDashboard = dashboardNavigationHref(
+    '/dashboard',
+    'custom',
+    '/dashboard/follow-ups',
+    'range=custom&customDateFrom=2026-08-01&customDateTo=2026-08-10&dateFrom=2026-09-01&dateTo=2026-09-30'
+  );
+  const customDashboardParams = new URL(customDashboard, 'https://example.test').searchParams;
+  assert.strictEqual(customDashboardParams.get('range'), 'custom');
+  assert.strictEqual(customDashboardParams.get('dateFrom'), '2026-08-01');
+  assert.strictEqual(customDashboardParams.get('dateTo'), '2026-08-10');
+  assert.strictEqual(customDashboardParams.has('followUpsDateFrom'), false);
+
+  const backToCustomFollowUps = dashboardNavigationHref(
+    '/dashboard/follow-ups',
+    'custom',
+    '/dashboard',
+    customDashboardParams.toString()
+  );
+  const customFollowUpsParams = new URL(backToCustomFollowUps, 'https://example.test').searchParams;
+  assert.strictEqual(customFollowUpsParams.get('range'), 'custom');
+  assert.strictEqual(customFollowUpsParams.get('customDateFrom'), '2026-08-01');
+  assert.strictEqual(customFollowUpsParams.get('customDateTo'), '2026-08-10');
+  assert.strictEqual(customFollowUpsParams.has('followUpsDateFrom'), false);
 });
 
 test('dashboard KPI, service, and status links are fresh and carry only intended filters', () => {
