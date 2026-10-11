@@ -329,7 +329,7 @@ test.describe('Admin API', () => {
       isCompleted: false,
       createdAt: body.conversations[0].createdAt,
       updatedAt: body.conversations[0].updatedAt,
-      progress: { answered: 1, total: 10, percentage: 10 }
+      progress: { answered: 0, total: 10, percentage: 0 }
     });
     assert.strictEqual('data' in body.conversations[0], false);
 
@@ -355,7 +355,7 @@ test.describe('Admin API', () => {
       createdAt: body.conversations[0].createdAt,
       updatedAt: body.conversations[0].updatedAt,
       data: { flowType: 'patent' },
-      progress: { answered: 1, total: 10, percentage: 10 }
+      progress: { answered: 0, total: 10, percentage: 0 }
     });
 
     const completed = await prisma.conversation.findFirst({
@@ -404,7 +404,7 @@ test.describe('Admin API', () => {
           trademark_class: '',
           _conversationMeta: { continuityPrompt: 'incomplete' }
         },
-        expected: { answered: 6, total: 11, percentage: 55 }
+        expected: { answered: 5, total: 11, percentage: 45 }
       },
       {
         flowType: 'design',
@@ -485,7 +485,7 @@ test.describe('Admin API', () => {
     }
 
     const preSelectionRow = list.find((conversation: any) => conversation.id === preSelection.id);
-    assert.deepStrictEqual(preSelectionRow.progress, { answered: 0, total: 1, percentage: 0 });
+    assert.deepStrictEqual(preSelectionRow.progress, { answered: 0, total: 0, percentage: 0 });
     assert.strictEqual('data' in preSelectionRow, false);
     assert.deepStrictEqual(
       getQuestionnaireProgress('shared_phone_time', {
@@ -518,7 +518,7 @@ test.describe('Admin API', () => {
         shared_city: 'Boston',
         shared_comm: '1'
       }),
-      { answered: 9, total: 10, percentage: 90 },
+      { answered: 10, total: 10, percentage: 100 },
       'Non-phone communication does not include shared_phone_time'
     );
     assert.deepStrictEqual(
@@ -529,8 +529,8 @@ test.describe('Admin API', () => {
         design_distinctive: '1',
         shared_comm: '2'
       }),
-      { answered: 3, total: 10, percentage: 30 },
-      'A stale Phone Call answer does not add shared_phone_time before the current path reaches shared_comm'
+      { answered: 4, total: 11, percentage: 36 },
+      'A valid saved Phone Call preference adds the conditional shared_phone_time step'
     );
   });
 

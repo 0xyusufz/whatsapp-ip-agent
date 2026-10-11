@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { formatPreferredChannel } from './formatters';
+import { formatPreferredChannel, formatQuestionnaireProgress } from './formatters';
 
 test('formatPreferredChannel maps supported questionnaire values to readable labels', () => {
   assert.strictEqual(formatPreferredChannel('1'), 'WhatsApp');
@@ -24,4 +24,18 @@ test('formatPreferredChannel treats inherited property names as unknown strings'
     assert.strictEqual(typeof formatted, 'string');
     assert.strictEqual(formatted, `Unknown (${value})`);
   }
+});
+
+test('formatQuestionnaireProgress labels indeterminate flow as unavailable', () => {
+  assert.strictEqual(
+    formatQuestionnaireProgress({ answered: 0, total: 0, percentage: 0 }),
+    'Progress unavailable'
+  );
+});
+
+test('formatQuestionnaireProgress retains the known-flow answer count', () => {
+  assert.strictEqual(
+    formatQuestionnaireProgress({ answered: 2, total: 10, percentage: 20 }),
+    '2 of 10 questions (20%)'
+  );
 });

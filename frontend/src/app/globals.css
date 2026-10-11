@@ -1755,6 +1755,9 @@ input[type="date"]::-webkit-calendar-picker-indicator:active {
   gap: 12px;
   grid-template-columns: repeat(6, 1fr);
 }
+.conversation-filter-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
 .leads-filter-col {
   display: flex;
   flex-direction: column;
@@ -1808,9 +1811,15 @@ input[type="date"]::-webkit-calendar-picker-indicator:active {
   .leads-filter-grid {
     grid-template-columns: repeat(3, 1fr);
   }
+  .conversation-filter-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
 @media (max-width: 640px) {
   .leads-filter-grid {
+    grid-template-columns: 1fr;
+  }
+  .conversation-filter-grid {
     grid-template-columns: 1fr;
   }
   .leads-search-row {

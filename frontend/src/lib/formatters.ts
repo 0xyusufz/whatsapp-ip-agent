@@ -46,6 +46,15 @@ export function formatPreferredChannel(value?: string | null): string {
     : `Unknown (${normalizedValue})`;
 }
 
+export function formatQuestionnaireProgress(progress: {
+  answered: number;
+  total: number;
+  percentage: number;
+}): string {
+  if (progress.total === 0) return 'Progress unavailable';
+  return `${progress.answered} of ${progress.total} questions (${progress.percentage}%)`;
+}
+
 export function formatStepDisplay(stepId?: string | null): { service?: string; step: string } {
   if (!stepId || stepId === 'start' || stepId === 'menu') {
     return { service: 'General', step: 'Main menu' };

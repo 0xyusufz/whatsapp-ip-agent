@@ -9,6 +9,7 @@ export interface SelectOption {
 }
 
 interface CustomSelectProps {
+  id?: string;
   value: string;
   onChange: (value: string) => void;
   options: SelectOption[];
@@ -19,6 +20,7 @@ interface CustomSelectProps {
 }
 
 export default function CustomSelect({
+  id,
   value,
   onChange,
   options,
@@ -95,6 +97,7 @@ export default function CustomSelect({
 
       {/* Trigger Button */}
       <button
+        id={id}
         type="button"
         disabled={disabled}
         className={`custom-select-trigger ${isOpen ? 'open' : ''} ${!value ? 'is-empty' : ''}`}
