@@ -5,12 +5,6 @@ import prisma from '../src/db/prisma';
 import { conversationService } from '../src/services/conversationService';
 import { leadRepository } from '../src/db/repositories/leadRepository';
 
-// Test safety guard
-if (!process.env.DATABASE_URL?.includes('_test')) {
-  console.error('Refusing to run tests: DATABASE_URL does not point to a test database');
-  process.exit(1);
-}
-
 describe('Database and Service Layer Integration', () => {
 
   before(async () => {

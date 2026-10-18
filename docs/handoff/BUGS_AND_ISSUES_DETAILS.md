@@ -123,10 +123,10 @@ This file supports [`BUGS_AND_ISSUES_REGISTER.md`](BUGS_AND_ISSUES_REGISTER.md).
 - **Status:** NEEDS VERIFICATION.
 - **Evidence label:** UNKNOWN; AUD-010's open state is HISTORICAL.
 - **Evidence:** Scripts exist: `ops/backup/backup.sh`, `restore.sh`, and `verify-restore.sh`; procedures are in `docs/backup-restore.md`. The docs say scheduling/alerting are host responsibilities. `PROJECT_AUDIT_TRACKER.md` records AUD-010 as OPEN/deferred because the actual production host/path is unconfirmed and access was unavailable in that historical checkpoint.
-- **Unknowns:** Whether backups run, succeed, are retained, can be decrypted/restored, whether scheduled alerts exist, and actual RPO/RTO. Six-hour RPO and four-hour initial RTO are documented targets, not measurements.
+- **Unknowns:** Whether backups run, succeed, are retained, can be decrypted/restored, whether scheduled alerts exist, and actual RPO/RTO. The daily (approximately 24-hour) RPO and four-hour initial RTO are documented targets, not measurements.
 - **Expected vs actual:** Recovery objectives should be measured by successful backups and restore drills; available evidence documents scripts/targets but no verified production results.
-- **Risks:** The backup script intentionally stops selected services during volume archiving and prunes tagged Restic snapshots; it must not be run as a read-only check. Restore and verification scripts create/mutate temporary or target databases/containers and require explicit authorization.
-- **Follow-up:** Confirm the real production host and approved operations window first. Do not initialize Restic, run backup/prune/restore/verification, or alter status without explicit authorization.
+- **Risks:** The backup script intentionally stops selected services during volume archiving. The scheduled script no longer prunes snapshots, but external R2 lifecycle or manual deletion remains possible and must be checked separately. The backup script is not a read-only check; restore and verification scripts create/mutate temporary or target databases/containers and require explicit authorization.
+- **Follow-up:** Confirm the real production host and approved operations window first. Do not initialize Restic, run backup, manually prune, restore, or verify against production without explicit authorization.
 - **Related:** `docs/backup-restore.md`; `docs/vps-phase10-pending.md`; `PROJECT_AUDIT_TRACKER.md` AUD-010.
 
 ## OPS-005 — n8n notifications are best-effort; checked-in workflow is a placeholder

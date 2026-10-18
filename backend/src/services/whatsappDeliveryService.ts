@@ -87,6 +87,11 @@ export class WhatsappDeliveryService {
         message.id,
         result.error || 'WhatsApp delivery rejected'
       );
+    } else if (result.outcome === 'unknown') {
+      await whatsappOutboundMessageRepository.markUnknown(
+        message.id,
+        result.error || 'Provider response was unavailable'
+      );
     } else {
       await whatsappOutboundMessageRepository.markRetryable(
         message.id,

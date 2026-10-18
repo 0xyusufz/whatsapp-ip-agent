@@ -7,12 +7,6 @@ import { leadRepository } from '../src/db/repositories/leadRepository';
 import { WhatsappDeliveryService } from '../src/services/whatsappDeliveryService';
 import { whatsappOutboundMessageRepository } from '../src/db/repositories/whatsappOutboundMessageRepository';
 import type { WhatsAppProvider } from '../src/whatsapp/providers/types';
-import { waitFor } from './testUtils';
-
-if (!process.env.DATABASE_URL?.includes('_test')) {
-  console.error('Refusing to run tests: DATABASE_URL does not point to a test database');
-  process.exit(1);
-}
 
 const provider = (sendTextMessage: WhatsAppProvider['sendTextMessage']): WhatsAppProvider => ({
   name: 'meta',
@@ -147,26 +141,23 @@ describe('WhatsApp outbound delivery', { concurrency: 1 }, () => {
     assert.strictEqual(claimed, null);
   });
 
-  test('retryable and unknown outcomes are scheduled for retry', async () => {
+  test('unknown outcomes are terminal and require operator reconciliation', async () => {
     await conversationService.handleMessage('whatsapp', 'outbox-user-3', 'hello', new Date(), 'outbox-in-3');
-    whatsappDeliveryService.start(provider(async () => ({
-      outcome: 'unknown',
-      error: 'timeout'
-    })));
+    let calls = 0;
+    whatsappDeliveryService.start(provider(async () => {
+      calls += 1;
+      return { outcome: 'unknown', error: 'timeout' };
+    }));
 
     await whatsappDeliveryService.deliverByInboundMessageId('outbox-in-3');
-    await waitFor(async () => {
-      const current = await prisma.whatsappOutboundMessage.findUnique({
-        where: { inboundMessageId: 'outbox-in-3' }
-      });
-      return current?.status === 'retryable';
-    });
+    await whatsappDeliveryService.deliverByInboundMessageId('outbox-in-3');
     const record = await prisma.whatsappOutboundMessage.findUnique({
       where: { inboundMessageId: 'outbox-in-3' }
     });
-    assert.strictEqual(record?.status, 'retryable');
+    assert.strictEqual(record?.status, 'failed');
     assert.strictEqual(record?.attempts, 1);
-    assert.ok(record?.nextAttemptAt && record.nextAttemptAt > new Date());
+    assert.match(record?.lastError || '', /outcome unknown.*operator reconciliation required/i);
+    assert.strictEqual(calls, 1);
   });
 
   test('explicit retryable provider failures are scheduled for retry', async () => {
@@ -183,6 +174,80 @@ describe('WhatsApp outbound delivery', { concurrency: 1 }, () => {
     });
     assert.strictEqual(record?.status, 'retryable');
     assert.strictEqual(record?.lastError, 'provider unavailable');
+  });
+
+  test('retry delays follow the 1, 2, 4, and 8 second schedule', async () => {
+    for (const [attempts, delayMs] of [[1, 1_000], [2, 2_000], [3, 4_000], [4, 8_000]]) {
+      const inboundMessageId = `outbox-retry-delay-${attempts}`;
+      const message = await prisma.whatsappOutboundMessage.create({
+        data: {
+          inboundMessageId,
+          waId: 'retry-delay-user',
+          text: 'retry me',
+          status: 'sending',
+          attempts
+        }
+      });
+      const before = Date.now();
+
+      await whatsappOutboundMessageRepository.markRetryable(message.id, 'temporary failure', attempts);
+
+      const record = await prisma.whatsappOutboundMessage.findUnique({ where: { id: message.id } });
+      const nextAttemptAt = record?.nextAttemptAt?.getTime();
+      assert.strictEqual(record?.status, 'retryable');
+      assert.ok(typeof nextAttemptAt === 'number');
+      assert.ok(nextAttemptAt >= before + delayMs - 100);
+      assert.ok(nextAttemptAt <= Date.now() + delayMs + 100);
+    }
+  });
+
+  test('retryable failure on attempt five is terminal', async () => {
+    await prisma.whatsappOutboundMessage.create({
+      data: {
+        inboundMessageId: 'outbox-attempt-limit',
+        waId: 'attempt-limit-user',
+        text: 'retry me',
+        status: 'retryable',
+        attempts: 4,
+        nextAttemptAt: new Date(0)
+      }
+    });
+    let calls = 0;
+    whatsappDeliveryService.start(provider(async () => {
+      calls += 1;
+      return { outcome: 'failed', retryable: true, error: 'temporary provider failure' };
+    }));
+
+    await whatsappDeliveryService.deliverByInboundMessageId('outbox-attempt-limit');
+    await whatsappDeliveryService.deliverByInboundMessageId('outbox-attempt-limit');
+
+    const record = await prisma.whatsappOutboundMessage.findUnique({
+      where: { inboundMessageId: 'outbox-attempt-limit' }
+    });
+    assert.strictEqual(record?.status, 'failed');
+    assert.strictEqual(record?.attempts, 5);
+    assert.match(record?.lastError || '', /maximum outbound attempts \(5\) exceeded/i);
+    assert.strictEqual(calls, 1);
+  });
+
+  test('exhausted pending records are terminal and cannot be claimed', async () => {
+    await prisma.whatsappOutboundMessage.create({
+      data: {
+        inboundMessageId: 'outbox-exhausted-pending',
+        waId: 'exhausted-user',
+        text: 'do not send',
+        status: 'pending',
+        attempts: 5
+      }
+    });
+
+    const claimed = await whatsappOutboundMessageRepository.claim('outbox-exhausted-pending');
+    const record = await prisma.whatsappOutboundMessage.findUnique({
+      where: { inboundMessageId: 'outbox-exhausted-pending' }
+    });
+    assert.strictEqual(claimed, null);
+    assert.strictEqual(record?.status, 'failed');
+    assert.match(record?.lastError || '', /maximum outbound attempts \(5\) exceeded/i);
   });
 
   test('stale sending lease is reclaimed', async () => {
@@ -209,6 +274,33 @@ describe('WhatsApp outbound delivery', { concurrency: 1 }, () => {
     assert.strictEqual(record?.status, 'sent');
     assert.strictEqual(record?.attempts, 2);
     assert.strictEqual(calls, 1);
+  });
+
+  test('expired sending lease at the attempt limit is terminal and not resent', async () => {
+    await prisma.whatsappOutboundMessage.create({
+      data: {
+        inboundMessageId: 'outbox-stale-exhausted',
+        waId: 'stale-exhausted-user',
+        text: 'do not resend',
+        status: 'sending',
+        attempts: 5,
+        sendingAt: new Date(Date.now() - 120_000)
+      }
+    });
+    let calls = 0;
+    whatsappDeliveryService.start(provider(async () => {
+      calls += 1;
+      return { outcome: 'accepted' };
+    }));
+
+    await whatsappDeliveryService.deliverByInboundMessageId('outbox-stale-exhausted');
+    const record = await prisma.whatsappOutboundMessage.findUnique({
+      where: { inboundMessageId: 'outbox-stale-exhausted' }
+    });
+    assert.strictEqual(record?.status, 'failed');
+    assert.strictEqual(record?.attempts, 5);
+    assert.match(record?.lastError || '', /maximum outbound attempts \(5\) exceeded/i);
+    assert.strictEqual(calls, 0);
   });
 
   test('concurrent duplicate inbound deliveries create one record and one claim', async () => {

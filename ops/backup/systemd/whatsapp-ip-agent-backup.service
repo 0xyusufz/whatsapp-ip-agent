@@ -1,0 +1,8 @@
+[Unit]
+Description=Create and verify an encrypted WhatsApp IP Agent backup
+
+[Service]
+Type=oneshot
+User=root
+UMask=0077
+ExecStart=/opt/whatsapp-ip-agent/ops/backup/backup.sh

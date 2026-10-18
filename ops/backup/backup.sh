@@ -18,9 +18,6 @@ set +a
 : "${COMPOSE_PROJECT_DIR:=/opt/whatsapp-ip-agent}"
 : "${RESTIC_REPOSITORY:?RESTIC_REPOSITORY is required}"
 : "${RESTIC_PASSWORD_FILE:?RESTIC_PASSWORD_FILE is required}"
-: "${BACKUP_KEEP_DAILY:=14}"
-: "${BACKUP_KEEP_WEEKLY:=8}"
-: "${BACKUP_KEEP_MONTHLY:=6}"
 
 cd "$COMPOSE_PROJECT_DIR"
 export RESTIC_REPOSITORY RESTIC_PASSWORD_FILE
@@ -65,16 +62,67 @@ stopped_caddy=false
 stopped_evolution=false
 stopped_redis=false
 restart_quiesced_services() {
-  [[ "$stopped_n8n" == true ]] && "${compose[@]}" start n8n >/dev/null
-  [[ "$stopped_caddy" == true ]] && "${compose[@]}" start caddy >/dev/null
-  [[ "$stopped_redis" == true ]] && "${compose[@]}" --profile evolution start evolution-redis >/dev/null
-  [[ "$stopped_evolution" == true ]] && "${compose[@]}" --profile evolution start evolution >/dev/null
+  local failed=0
+
+  if [[ "$stopped_n8n" == true ]]; then
+    if "${compose[@]}" start n8n >/dev/null 2>&1; then
+      stopped_n8n=false
+    else
+      echo "Failed to restart backup-paused service: n8n" >&2
+      failed=1
+    fi
+  fi
+  if [[ "$stopped_caddy" == true ]]; then
+    if "${compose[@]}" start caddy >/dev/null 2>&1; then
+      stopped_caddy=false
+    else
+      echo "Failed to restart backup-paused service: caddy" >&2
+      failed=1
+    fi
+  fi
+  if [[ "$stopped_redis" == true ]]; then
+    if "${compose[@]}" --profile evolution start evolution-redis >/dev/null 2>&1; then
+      stopped_redis=false
+    else
+      echo "Failed to restart backup-paused service: evolution-redis" >&2
+      failed=1
+    fi
+  fi
+  if [[ "$stopped_evolution" == true ]]; then
+    if "${compose[@]}" --profile evolution start evolution >/dev/null 2>&1; then
+      stopped_evolution=false
+    else
+      echo "Failed to restart backup-paused service: evolution" >&2
+      failed=1
+    fi
+  fi
+
+  return "$failed"
 }
 cleanup() {
+  local original_status="$?"
+  local cleanup_failed=0
+  trap - EXIT
+  set +e
+
   if [[ "$quiesced" == true ]]; then
-    restart_quiesced_services
+    restart_quiesced_services || cleanup_failed=1
   fi
-  rm -rf "$work_dir"
+  if ! rm -rf -- "$work_dir"; then
+    echo "Failed to remove temporary backup files." >&2
+    cleanup_failed=1
+  fi
+
+  if [[ "$cleanup_failed" == 1 ]]; then
+    if [[ "$original_status" == 0 ]]; then
+      echo "Backup completed, but service restart or temporary-file cleanup failed." >&2
+      original_status=1
+    else
+      echo "Backup failed; cleanup also failed. Preserving the original backup failure status." >&2
+    fi
+  fi
+
+  exit "$original_status"
 }
 trap cleanup EXIT
 
@@ -173,16 +221,12 @@ if [[ "$include_evolution" == true ]]; then
   archive_volume "${BACKUP_EVOLUTION_REDIS_VOLUME:-${COMPOSE_PROJECT_NAME:-whatsapp-ip-agent-prod}_evolution_redis_data}" "evolution_redis_data.tar.gz"
 fi
 
-restart_quiesced_services
+if ! restart_quiesced_services; then
+  echo "Backup cannot continue because one or more paused services failed to restart." >&2
+  exit 1
+fi
 quiesced=false
 
 restic backup "$work_dir" --tag whatsapp-ip-agent --tag "$timestamp"
 restic check
-restic forget \
-  --tag whatsapp-ip-agent \
-  --keep-daily "$BACKUP_KEEP_DAILY" \
-  --keep-weekly "$BACKUP_KEEP_WEEKLY" \
-  --keep-monthly "$BACKUP_KEEP_MONTHLY" \
-  --prune
-
 echo "Encrypted backup completed: $timestamp"

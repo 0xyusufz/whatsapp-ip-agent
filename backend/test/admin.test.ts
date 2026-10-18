@@ -89,7 +89,10 @@ test.describe('Admin API', () => {
     assert.ok(authCookie);
     assert.strictEqual(authCookie.httpOnly, true);
     assert.strictEqual(String(authCookie.sameSite).toLowerCase(), 'lax');
-    assert.strictEqual(authCookie.secure, process.env.NODE_ENV === 'production');
+    assert.strictEqual(
+      authCookie.secure,
+      process.env.NODE_ENV === 'production' ? true : undefined
+    );
     assert.strictEqual(authCookie.maxAge, env.ADMIN_SESSION_TTL_SECONDS);
     const payload = authService.verifyToken(authCookie.value);
     assert.strictEqual(payload.sub, 'admin');

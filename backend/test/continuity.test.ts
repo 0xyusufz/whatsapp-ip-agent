@@ -1,14 +1,9 @@
+import './testDatabaseGuard';
 import { test, describe, before, after, mock } from 'node:test';
 import * as assert from 'node:assert';
 import prisma from '../src/db/prisma';
 import { conversationService } from '../src/services/conversationService';
 import { aiFallbackService } from '../src/ai/aiFallbackService';
-
-// Test safety guard
-if (!process.env.DATABASE_URL?.includes('_test')) {
-  console.error('Refusing to run tests: DATABASE_URL does not point to a test database');
-  process.exit(1);
-}
 
 describe('Conversation Continuity', () => {
   const now = new Date('2026-09-30T00:00:00.000Z');

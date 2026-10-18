@@ -1,0 +1,10 @@
+[Unit]
+Description=Run the WhatsApp IP Agent backup daily
+
+[Timer]
+OnCalendar=*-*-* 02:00:00 UTC
+Persistent=true
+Unit=whatsapp-ip-agent-backup.service
+
+[Install]
+WantedBy=timers.target

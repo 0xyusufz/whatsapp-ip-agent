@@ -8,8 +8,10 @@ VPS and deployment path remain unconfirmed while access is unavailable.
 Repository scripts and documentation do not prove production backup or restore
 operations have succeeded.
 
-The documented six-hour RPO and four-hour initial RTO in
-`docs/backup-restore.md` are targets only. Actual RPO/RTO remain unmeasured until
+The documented daily (approximately 24-hour) RPO and four-hour initial RTO in
+`docs/backup-restore.md` are targets only. The daily schedule increases the
+achievable RPO from six hours to approximately 24 hours plus backup duration
+and any failure-detection/recovery delay. Actual RPO/RTO remain unmeasured until
 supported by production backup and restore-drill evidence.
 
 ## VPS and host prerequisites
@@ -64,7 +66,8 @@ supported by production backup and restore-drill evidence.
 - **PENDING** Initialize the Restic repository from the production VPS.
 - **PENDING** Run a non-destructive Restic repository read/list check.
 - **PENDING** Confirm encryption, bucket access restrictions, and retention
-  policy.
+  policy. Verify no external bucket lifecycle rule removes Restic repository
+  objects; the intended snapshot retention is indefinite.
 
 ## First real backup
 
@@ -97,13 +100,16 @@ supported by production backup and restore-drill evidence.
 
 ## Scheduling and alerting
 
-- **PENDING** Create root-owned systemd service/timer or equivalent host
-  scheduler for the approved backup interval.
+- **PENDING** Review and install the repository's root-owned systemd service
+  and persistent timer templates for a daily 02:00 UTC backup, or configure
+  an approved equivalent.
 - **PENDING** Configure failure detection for nonzero backup exits.
-- **PENDING** Configure stale-success detection for backups older than the
-  approved schedule plus grace period.
+- **PENDING** Configure stale-success detection for backups older than one
+  daily interval plus the approved grace period.
 - **PENDING** Configure alerts that exclude environment contents, database URLs,
   R2 credentials, Restic passwords, and PII.
+- **PENDING** Select and verify an out-of-band failure notification channel;
+  the systemd templates only provide service status and journal output.
 - **PENDING** Monitor VPS disk space, Docker health, PostgreSQL availability,
   R2 access, and backup repository health.
 
@@ -124,14 +130,15 @@ supported by production backup and restore-drill evidence.
 
 ## RPO, RTO, and final production verification
 
-- **PENDING** Approve the operational backup interval and target RPO.
+- **PENDING** Approve the daily operational backup interval and target
+  approximately 24-hour RPO.
 - **PENDING** Measure backup completion time and confirm the target RPO in
   practice.
 - **PENDING** Measure full restore time and confirm or revise the target RTO.
 - **PENDING** Repeat restore verification after any material deployment,
   database, or provider change.
-- **PENDING** Confirm retention pruning affects only the
-  `whatsapp-ip-agent` Restic tag.
+- **PENDING** Verify snapshots are retained indefinitely by the configured
+  R2 bucket policy and that no external pruning process is active.
 - **PENDING** Complete final production verification of Docker health,
   PostgreSQL, n8n, Evolution, Redis, backend, frontend, Caddy, webhooks, admin
   access, and backup freshness.

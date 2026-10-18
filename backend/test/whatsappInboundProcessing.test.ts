@@ -11,11 +11,6 @@ import { WhatsappInboundProcessingService } from '../src/services/whatsappInboun
 import type { ClaimedWhatsappInboundMessage } from '../src/db/repositories/whatsappInboundMessageRepository';
 import type { WhatsAppProvider } from '../src/whatsapp/providers/types';
 
-if (!process.env.DATABASE_URL?.includes('_test')) {
-  console.error('Refusing to run tests: DATABASE_URL does not point to a test database');
-  process.exit(1);
-}
-
 const logger = Fastify({ logger: true }).log;
 const provider: WhatsAppProvider = {
   name: 'meta',

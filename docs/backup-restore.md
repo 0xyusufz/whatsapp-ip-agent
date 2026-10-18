@@ -86,27 +86,54 @@ through the running PostgreSQL container. It then stops n8n and Caddy, and also
 Evolution and Redis when `WHATSAPP_PROVIDER=evolution`, before archiving their
 volumes. The services are restarted immediately after archiving, including
 when archiving fails.
-Restic uploads an encrypted snapshot, verifies the tagged repository, then
-prunes only `whatsapp-ip-agent` snapshots.
+Restic uploads an encrypted snapshot and verifies repository integrity. The
+scheduled workflow does not forget or prune snapshots; it preserves existing
+and future snapshots indefinitely. Confirm that no R2 bucket lifecycle rule or
+other external retention process deletes repository objects.
 
-The script fails if a dump, archive, upload, prune, or integrity check fails.
+The script fails if a dump, archive, upload, or integrity check fails.
 It does not use shell tracing and removes its temporary plaintext files on exit.
 Do not redirect its environment or Docker inspection output into tickets or
 logs.
 
 ## Retention and target objectives
 
-The initial policy is:
+The intended production schedule is once daily at 02:00 UTC, using the
+host-installable templates in `ops/backup/systemd/`. They are not installed or
+enabled on a VPS by this repository. The timer is persistent, so a missed run
+may be started after the host comes back online. The service writes output to
+the systemd journal; an external failure notification channel is not yet
+configured and must be selected during rollout.
 
-- Run every six hours.
-- Keep 14 daily snapshots.
-- Keep 8 weekly snapshots.
-- Keep 6 monthly snapshots.
-- Target RPO: six hours.
+- Target schedule: one backup per day.
+- Target RPO: approximately 24 hours plus backup duration and any delay in
+  detecting or recovering from a failed/missed run. This is a target, not a
+  guarantee; actual RPO is unknown until scheduled production backups are
+  verified.
 - Initial target RTO: four hours, subject to a measured restore drill.
 
-Scheduling and alerting are host responsibilities and are intentionally not
-implemented as systemd units in this repository foundation.
+Configure monitoring for nonzero service results and stale successful backups.
+Alerts must not include environment contents, database URLs, backup passwords,
+R2 credentials, or customer data.
+
+## Application data retention report
+
+The backend provides `npm run retention:report` after a successful build. It is
+a strictly read-only, count-only report: it returns per-model counts of records
+excluded or marked as an **eligible candidate for review** under the 90-day
+policy. It does not delete or update application records and has no apply
+option.
+
+The report preserves incomplete conversations, every Lead and its CRM records,
+pending/retryable/sending work, and ambiguous outbound outcomes. Completed
+inbound deduplication records and terminal outbound records may appear as old
+candidates for review; this does not authorize their deletion. No deletion
+workflow is currently implemented.
+
+The report reads multiple pages and calculates each model's counts separately.
+Concurrent application writes during a report can therefore make its counts
+inconsistent with a single point-in-time snapshot. Treat all results as
+advisory only.
 
 ## Restore procedure
 
@@ -178,11 +205,11 @@ Record the restore duration and update the RTO if it exceeds four hours.
 
 ## Failure detection and rotation
 
-The backup command must return nonzero on any failure. The eventual host
-timer/monitor should alert on a failed run or when the last-success timestamp
-is older than the six-hour schedule plus a grace period. Alert messages must
-not include environment contents, database URLs, backup passwords, or R2
-credentials.
+The backup command must return nonzero on any failure. The host monitor should
+alert on a failed run or when the last-success timestamp is older than the
+daily schedule plus an agreed grace period. Alert messages must not include
+environment contents, database URLs, backup passwords, R2 credentials, or
+customer data.
 
 To rotate a compromised R2 credential:
 
