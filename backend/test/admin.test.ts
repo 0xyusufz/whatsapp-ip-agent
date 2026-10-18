@@ -1,3 +1,4 @@
+import './testDatabaseGuard';
 import bcrypt from 'bcryptjs';
 import test from 'node:test';
 import assert from 'node:assert';

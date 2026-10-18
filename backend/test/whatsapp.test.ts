@@ -1,3 +1,4 @@
+import './testDatabaseGuard';
 import { test, describe, before, beforeEach, afterEach, after, mock } from 'node:test';
 import * as assert from 'node:assert';
 import { buildApp } from '../src/app';

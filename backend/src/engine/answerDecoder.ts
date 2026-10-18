@@ -19,7 +19,7 @@ export function decodeAnswers(answers: Record<string, unknown>): DecodedAnswer[]
     if (key === 'flowType') continue;
 
     const questionDef = QUESTIONNAIRE[key];
-    const rawValueStr = String(value);
+    const rawValueStr = stringifyAnswerValue(value);
 
     let displayValue = rawValueStr;
     let questionLabel = persistedFieldLabels[key] || key;
@@ -56,6 +56,18 @@ export function decodeAnswers(answers: Record<string, unknown>): DecodedAnswer[]
   }
 
   return result;
+}
+
+function stringifyAnswerValue(value: unknown): string {
+  try {
+    return String(value);
+  } catch {
+    try {
+      return JSON.stringify(value) ?? '';
+    } catch {
+      return '';
+    }
+  }
 }
 
 function fallbackAnswerLabel(key: string): string {

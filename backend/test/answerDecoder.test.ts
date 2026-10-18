@@ -95,6 +95,19 @@ test.describe('Answer Decoder', () => {
     assert.strictEqual(decoded[0].questionId, 'shared_name');
   });
 
+  test('malformed recognized JSON-like answers do not crash decoding', () => {
+    const malformedAnswer = { toString: 1 };
+    const decoded = decodeConversationDisplayAnswers(
+      { shared_name: malformedAnswer },
+      '15551234567'
+    );
+
+    assert.strictEqual(decoded.length, 1);
+    assert.strictEqual(decoded[0].questionId, 'shared_name');
+    assert.strictEqual(decoded[0].rawValue, '{"toString":1}');
+    assert.strictEqual(decoded[0].displayValue, '{"toString":1}');
+  });
+
   test('Incomplete conversation display decodes all service paths and configured choice labels', () => {
     const cases = [
       { key: 'patent_type', value: '9', label: 'Other' },

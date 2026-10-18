@@ -1,32 +1,19 @@
-import path from 'node:path';
-import dotenv from 'dotenv';
-import { PrismaClient } from '@prisma/client';
+import {
+  applyTestDatabaseConfig,
+  readTestDatabaseEnvironment,
+  validateTestDatabaseConfig
+} from './testDatabaseConfig';
 
-dotenv.config({ path: path.resolve(__dirname, '../.env.test'), override: true });
+const testEnvironment = readTestDatabaseEnvironment();
+const testDatabaseConfig = validateTestDatabaseConfig(testEnvironment, true);
+Object.assign(process.env, testEnvironment);
+applyTestDatabaseConfig(process.env, testDatabaseConfig);
 
 const expectedDatabaseName = 'whatsapp_agent_test';
-const databaseUrl = process.env.DATABASE_URL;
-
-if (!databaseUrl) {
-  throw new Error('Refusing to reset test database: DATABASE_URL is not configured');
-}
-
-let configuredDatabaseName: string;
-try {
-  configuredDatabaseName = decodeURIComponent(new URL(databaseUrl).pathname.slice(1));
-} catch {
-  throw new Error('Refusing to reset test database: DATABASE_URL is invalid');
-}
-
-if (configuredDatabaseName !== expectedDatabaseName) {
-  throw new Error(
-    `Refusing to reset test database: configured database is ${configuredDatabaseName}, expected ${expectedDatabaseName}`
-  );
-}
-
-const prisma = new PrismaClient();
 
 async function resetTestDatabase(): Promise<void> {
+  const { PrismaClient } = await import('@prisma/client');
+  const prisma = new PrismaClient();
   try {
     const result = await prisma.$queryRaw<Array<{ databaseName: string }>>`
       SELECT current_database() AS "databaseName"
@@ -47,7 +34,7 @@ async function resetTestDatabase(): Promise<void> {
   }
 }
 
-resetTestDatabase().catch(error => {
-  console.error(error instanceof Error ? error.message : error);
+resetTestDatabase().catch(() => {
+  console.error('Database reset failed; error details omitted to protect connection information.');
   process.exitCode = 1;
 });

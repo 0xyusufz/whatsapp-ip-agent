@@ -8,6 +8,7 @@
     "build": "tsc",
     "start": "node dist/server.js",
     "test": "tsx test/runAll.ts",
+    "test:database-guard": "tsx --test test/testDatabaseConfig.test.ts",
     "prisma:migrate": "prisma migrate dev --name init --schema src/prisma/schema.prisma",
     "prisma:generate": "prisma generate --schema src/prisma/schema.prisma"
   },
