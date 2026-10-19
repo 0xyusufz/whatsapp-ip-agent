@@ -1,10 +1,10 @@
 # WhatsApp IP Agent — Project Handoff
 
 **Document purpose:** Living, durable context for any agent taking over this repository.
-**Last updated:** 2026-10-09 23:13 (+05:30)
+**Last updated:** 2026-10-20
 **Repository:** `0xyusufz/whatsapp-ip-agent`
 **Current branch:** `main`
-**Current local HEAD:** `efc753713cc353b8ee6005681700a13217bb14b0` (`Complete AUD-013 timezone clarity`)
+**Current local HEAD:** `a7229eb8ad7037786dcdbc266c3af299ad036850` (`Update n8n notification tests and Docker configuration`)
 **Upstream tracking:** Live remote tracking state and push status are UNKNOWN; do not infer them from local HEAD.
 
 > This document describes the current repository and working-tree state. It is not permission to commit, push, deploy, modify production, or alter the database.
@@ -55,30 +55,22 @@ The most important current product rule is:
 
 ## 2. Exact Git state
 
-Git state verified during documentation reconciliation:
+Git state verified during the backup milestone documentation task:
 
 ```text
 branch: main
-HEAD: efc753713cc353b8ee6005681700a13217bb14b0 (Complete AUD-013 timezone clarity)
-working tree: simulator-removal and Lead-detail Quick Actions changes are uncommitted and unstaged
+HEAD: a7229eb8ad7037786dcdbc266c3af299ad036850 (Update n8n notification tests and Docker configuration)
+working tree: backup.sh, verify-restore.sh, PROJECT_HANDOFF.md, and docs/backup-restore.md modified; docs/BACKUP_MASTER_PROJECT_STATUS.md and four pre-existing zero-byte backend files untracked
 staged changes: none
-upstream tracking: live remote tracking state and push status are UNKNOWN
+upstream tracking: remote freshness/push status not checked during this task
 ```
 
-AUD-012 is committed at `7bd049e5c1fe0e5faf78beff81e7c226013f7953`; AUD-013 is committed at the HEAD above. The following application changes are currently uncommitted:
-
-```text
-backend/src/app.ts
-backend/src/routes/simulator.ts (deleted)
-backend/test/admin.test.ts
-backend/test/simulator.test.ts (deleted)
-frontend/src/app/dashboard/leads/[id]/page.tsx
-frontend/src/app/dashboard/leads/page.tsx
-frontend/src/app/globals.css
-frontend/src/lib/formatters.ts
-```
-
-The simulator endpoint and its route-specific tests have been removed from the working tree; the CRM Simulator source option and simulator-only identity display branch have also been removed. The AUD-007 CRM regression now drives the shared `ConversationService` directly and retains its regression assertions. Admin API filtering by `source=simulator` remains for historical records. The Lead-detail Quick Actions section and its exclusive styles were removed; Lead Status and the separate contact-information Email and phone links remain. The eight listed application paths plus `PROJECT_AUDIT_TRACKER.md` and `PROJECT_HANDOFF.md` make ten changed paths total; all are uncommitted and unstaged. Historical simulator-channel records were neither inspected nor altered. No production data or schema, Docker, deployment, or runtime route operation was changed or performed.
+AUD-012 is committed at `7bd049e5c1fe0e5faf78beff81e7c226013f7953`;
+AUD-013 is committed at `efc753713cc353b8ee6005681700a13217bb14b0`.
+Simulator-removal and Lead-detail Quick Actions changes described in older
+handoff snapshots are not present in the current tracked diff at this HEAD.
+The four untracked backend paths listed in §23 are pre-existing zero-byte
+files and are not part of the backup milestone.
 
 ## 3. Recent committed history
 
@@ -833,39 +825,49 @@ Implemented in the repository:
 - a read-only application data-retention report with a strict 90-day UTC
   cutoff; it does not perform cleanup.
 
+Completed staging evidence for snapshot `344783dd`:
+
+- Backup command exited with status 0; Restic repository integrity check
+  passed without errors, with 33.948 MiB processed and 10.332 MiB added.
+- Isolated verifier passed for application, n8n, and Evolution database dumps;
+  representative conversations/Leads queries and the Evolution database query
+  passed; persistent-volume archives were extracted and checked non-empty.
+- The verifier's disposable PostgreSQL container used `--network none`.
+- After backup, all six core Compose services were running; PostgreSQL,
+  backend, Evolution, and Redis reported healthy.
+- `ops/backup/backup.sh` now stops Evolution before Evolution Redis and shows
+  Compose restart errors. `verify-restore.sh` uses `--network none` and no
+  longer depends on Bash `mapfile`.
+- Bash syntax checks for both scripts and `git diff --check` passed.
+
+This is a successful staging backup and limited isolated verifier run, **not**
+a complete fresh-host disaster-recovery drill.
+
 Pending operational work:
 
-- VPS provisioning/hardening;
-- production environment/secrets;
-- Restic/R2 initialization;
-- first real backup;
-- backup scheduling/alerts;
-- disposable restore verification;
-- full restore drill;
-- explicit retention-policy approval and recovery-safeguard validation before
-  any destructive cleanup;
-- implementation and scheduling of approved monthly cleanup on the last day
-  of each month, independently of the daily backup, with non-sensitive
-  completion summaries;
-- RPO/RTO measurement;
-- final production health verification;
-- final handover.
+- full fresh-host recovery drill and recovery-escrow verification;
+- review of actual R2 retention/lifecycle settings; preserve snapshots
+  indefinitely and never run `restic forget` or `restic prune`, or configure
+  R2 object expiry/deletion;
+- daily backup scheduling and stale-backup alerts;
+- monthly report scheduling; the 90-day application-data report remains
+  report-only and does not authorize live database cleanup;
+- development-credential rotation;
+- VPS provisioning/hardening, production environment/secrets, and final
+  production health verification;
+- RPO/RTO measurement and final handover.
 
-AUD-010 remains **OPEN and operationally DEFERRED** because access to the
-actual production VPS is currently unavailable. The machine previously
-inspected was not confirmed to be production; missing paths on that machine do
-not establish that production is absent. The actual production deployment path
-and live backup state remain **UNKNOWN**. Repository scripts and documentation
-do not verify successful production backup/restore, active scheduling/pruning,
-or measured RPO/RTO. The approximately 24-hour-plus-duration RPO and four-hour
-initial RTO in `docs/backup-restore.md` are documented targets only. A manual
-retention candidate-counting command is report-only and rejects `--apply`;
-destructive cleanup is not implemented through the supported command and is
-not scheduled. The report's strict 90-day UTC cutoff remains report-only, and
-no record category is approved for deletion by that report alone. Do not
-perform backup, initialization, pruning, or restore
-operations until the production environment is identified and the required
-access, review, and explicit authorization are in place.
+AUD-010 remains **OPEN and operationally DEFERRED** for the client VPS.
+Staging snapshot `344783dd` and its limited isolated verification are recorded
+above and in `docs/BACKUP_MASTER_PROJECT_STATUS.md`; they do not establish a
+complete fresh-host recovery, client-VPS state, active schedule/alerts, R2
+lifecycle behavior, or measured RPO/RTO. The approximately 24-hour-plus-
+duration RPO and four-hour initial RTO in `docs/backup-restore.md` are targets
+only. A manual retention candidate-counting command is report-only and rejects
+`--apply`; live database cleanup is not authorized. The report's strict
+90-day UTC cutoff remains report-only, and no record category is approved for
+deletion. Do not deploy to the client VPS until local acceptance criteria are
+complete and explicitly reviewed.
 
 See:
 
@@ -964,7 +966,7 @@ Never deploy unreviewed or uncommitted source. Deploy only the exact reviewed co
 
 ## 23. Bottom line
 
-The local branch is `main` at `efc753713cc353b8ee6005681700a13217bb14b0` (`Complete AUD-013 timezone clarity`). AUD-012 and AUD-013 are committed. The working tree contains uncommitted, unstaged simulator-removal and Lead-detail Quick Actions changes listed in §2; no changes are staged. AUD-014 is OPEN and its provenance implementation attempt has been removed. Simulator-channel database records were not inspected or altered. The simulator endpoint was removed in the working tree, but no runtime route verification was performed. Live remote tracking state and push status are UNKNOWN.
+The local branch was `main` at `a7229eb8ad7037786dcdbc266c3af299ad036850` (`Update n8n notification tests and Docker configuration`) at the start of the backup milestone documentation task. At that point the only tracked changes were `ops/backup/backup.sh` and `ops/backup/verify-restore.sh`; the master backup status document and four pre-existing zero-byte files under `backend/` were untracked, with no staged changes. The staging backup/limited restore-verification result for snapshot `344783dd` is documented in §18 and below. No client VPS deployment or full fresh-host disaster-recovery drill is claimed. Remote freshness has not yet been checked for the proposed push.
 
 The tracker records AUD-001 through AUD-009 as VERIFIED, AUD-011 as FIXED in commit `9db0089`, and AUD-012 as VERIFIED. AUD-007’s committed automated simulator regression verifies two completed enquiry Leads on one Conversation and CRM retrieval; it is not live WhatsApp evidence. AUD-008 BEST-EFFORT is documented and committed. AUD-010 remains OPEN and deferred because access to the actual production VPS is unavailable and the previously inspected machine was not confirmed as production. The production deployment path, successful production backups/restores, active backup schedule/pruning, and measured RPO/RTO remain UNKNOWN; the daily backup schedule and approximately 24-hour-plus-duration RPO and four-hour initial RTO are targets only. The retention report and manual candidate-counting command are report-only; the command rejects `--apply`, and monthly deletion is not scheduled. The report uses a strict 90-day UTC cutoff for review candidates; deletion criteria and recovery safeguards remain unresolved.
 
@@ -975,6 +977,26 @@ AUD-013 implements timezone-explicit Asia/Kolkata follow-up scheduling, picker d
 AUD-014 — WhatsApp phone normalization review — is OPEN. Its scope remains international-format numbers, country-code handling, malformed numbers, and simulator Leads with blank mobile (`PROJECT_AUDIT_TRACKER.md:204–211`). The simulator endpoint is removed from the current working tree, but historical simulator-channel records were preserved and not inspected; any blank-mobile question now concerns possible historical Leads. The audit is not complete. No provenance implementation is present, and the user has rejected provenance, `libphonenumber-js`, schema fields/migrations, and provenance-based Quick Actions gating.
 
 ## 24. Change log
+
+### 2026-10-20 — Staging backup and isolated restore verification
+
+- Recorded staging snapshot `344783dd`: backup exited 0; Restic integrity
+  check passed without errors; 33.948 MiB processed and 10.332 MiB added.
+- The isolated verifier passed for application, n8n, and Evolution database
+  dumps, representative application and Evolution queries, and extraction/
+  non-empty checks for persistent-volume archives. Its disposable PostgreSQL
+  container used `--network none`.
+- Recorded post-backup status: all six core Compose services were running;
+  PostgreSQL, backend, Evolution, and Redis reported healthy.
+- Hardened backup service ordering (Evolution stops before Redis) and made
+  Compose restart errors visible. The verifier no longer needs Bash `mapfile`
+  and isolates its disposable PostgreSQL container from networking.
+- Bash syntax checks and `git diff --check` passed. This is not a complete
+  fresh-host disaster-recovery drill. Snapshots remain indefinitely retained;
+  no `forget`, `prune`, R2 expiry/deletion, live retention cleanup, or client
+  VPS deployment is authorized. Daily scheduling, stale-backup alerts,
+  monthly report scheduling, R2 retention verification, and
+  development-credential rotation remain pending.
 
 ### 2026-10-19 — Backup and monthly cleanup requirements reconciliation
 

@@ -83,9 +83,10 @@ sudo /opt/whatsapp-ip-agent/ops/backup/backup.sh
 
 The script creates custom-format PostgreSQL dumps and a globals/roles dump
 through the running PostgreSQL container. It then stops n8n and Caddy, and also
-Evolution and Redis when `WHATSAPP_PROVIDER=evolution`, before archiving their
-volumes. The services are restarted immediately after archiving, including
-when archiving fails.
+Evolution followed by Redis when `WHATSAPP_PROVIDER=evolution`, before
+archiving their volumes. The services are restarted immediately after
+archiving, including when archiving fails. Docker Compose restart errors are
+shown rather than suppressed.
 Restic uploads an encrypted snapshot and verifies repository integrity. The
 scheduled workflow does not forget or prune snapshots; it preserves existing
 and future snapshots indefinitely. Confirm that no R2 bucket lifecycle rule or
@@ -208,14 +209,32 @@ mutate a live Evolution WhatsApp instance as part of restore verification.
 The repository-side verification script restores the snapshot into a disposable
 PostgreSQL container, restores the application/n8n/Evolution databases as
 applicable, runs representative application queries, and validates persistent
-volume archive extraction:
+volume archive extraction. Its disposable PostgreSQL container uses
+`--network none`:
 
 ```bash
 sudo env VERIFY_SNAPSHOT=<snapshot-id> \
   /opt/whatsapp-ip-agent/ops/backup/verify-restore.sh
 ```
 
-This is not a full service-level restore drill. A complete quarterly drill must
+### Staging verification milestone — 2026-10-20
+
+Staging snapshot `344783dd` completed with backup exit status 0. The Restic
+repository integrity check passed with no errors; Restic reported 33.948 MiB
+processed and 10.332 MiB added. The isolated verifier passed for application,
+n8n, and Evolution database dumps; representative conversation and Lead
+queries passed, as did an Evolution database query. Persistent-volume archives
+were extracted and confirmed non-empty. The disposable PostgreSQL container
+used `--network none`. After the backup, all six core Compose services were
+running; PostgreSQL, backend, Evolution, and Redis reported healthy.
+
+These results verify this staging snapshot and the verifier's specific database
+and archive checks. They do **not** establish a complete fresh-host
+disaster-recovery drill, ongoing service health, daily scheduling, alerting,
+monthly report scheduling, development-credential rotation, or R2 object
+retention/lifecycle settings.
+
+This is not a full service-level restore drill. A complete fresh-host drill must
 restore into disposable PostgreSQL/Docker volumes and verify:
 
 - Application conversations, leads, and processed-message records.
@@ -226,6 +245,12 @@ restore into disposable PostgreSQL/Docker volumes and verify:
 - No public traffic or real WhatsApp message delivery from the test stack.
 
 Record the restore duration and update the RTO if it exceeds four hours.
+
+Restic snapshots must be retained indefinitely. Never run `restic forget` or
+`restic prune`, and do not configure R2 object expiry or deletion. The
+application's strict 90-day UTC retention report remains report-only and does
+not authorize live database cleanup. Do not deploy to the client VPS until
+the remaining local acceptance criteria have been completed and reviewed.
 
 ## Failure detection and rotation
 

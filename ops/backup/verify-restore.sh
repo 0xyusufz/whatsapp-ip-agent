@@ -34,10 +34,6 @@ if ! command -v find >/dev/null 2>&1; then
   echo "find is required" >&2
   exit 1
 fi
-if ! command -v mapfile >/dev/null 2>&1; then
-  echo "A Bash version with mapfile is required" >&2
-  exit 1
-fi
 work_dir="$(mktemp -d "${TMPDIR:-/tmp}/whatsapp-ip-restore-check.XXXXXX")"
 container_name="whatsapp-ip-restore-check-$$"
 verify_password="$(openssl rand -hex 32)"
@@ -48,12 +44,18 @@ cleanup() {
 trap cleanup EXIT
 
 restic restore "$VERIFY_SNAPSHOT" --tag whatsapp-ip-agent --target "$work_dir"
-mapfile -t manifests < <(find "$work_dir" -type f -name manifest.txt -print)
-if [[ "${#manifests[@]}" -ne 1 ]]; then
+manifest_count=0
+manifest_path=""
+while IFS= read -r candidate; do
+  manifest_count=$((manifest_count + 1))
+  manifest_path="$candidate"
+done < <(find "$work_dir" -type f -name manifest.txt -print)
+
+if [[ "$manifest_count" -ne 1 ]]; then
   echo "Expected exactly one backup manifest in the restored snapshot." >&2
   exit 1
 fi
-root="$(dirname "${manifests[0]}")"
+root="$(dirname "$manifest_path")"
 manifest_value() {
   local key="$1"
   awk -F= -v key="$key" '$1 == key { print substr($0, index($0, "=") + 1) }' "$root/manifest.txt"
@@ -88,7 +90,7 @@ elif [[ "$provider" != "meta" ]]; then
   exit 1
 fi
 
-docker run -d --name "$container_name" \
+docker run -d --network none --name "$container_name" \
   -e POSTGRES_USER=restore_admin \
   -e POSTGRES_PASSWORD="$verify_password" \
   -e POSTGRES_DB=postgres \

@@ -65,7 +65,7 @@ restart_quiesced_services() {
   local failed=0
 
   if [[ "$stopped_n8n" == true ]]; then
-    if "${compose[@]}" start n8n >/dev/null 2>&1; then
+    if "${compose[@]}" start n8n; then
       stopped_n8n=false
     else
       echo "Failed to restart backup-paused service: n8n" >&2
@@ -73,7 +73,7 @@ restart_quiesced_services() {
     fi
   fi
   if [[ "$stopped_caddy" == true ]]; then
-    if "${compose[@]}" start caddy >/dev/null 2>&1; then
+    if "${compose[@]}" start caddy; then
       stopped_caddy=false
     else
       echo "Failed to restart backup-paused service: caddy" >&2
@@ -81,7 +81,7 @@ restart_quiesced_services() {
     fi
   fi
   if [[ "$stopped_redis" == true ]]; then
-    if "${compose[@]}" --profile evolution start evolution-redis >/dev/null 2>&1; then
+    if "${compose[@]}" --profile evolution start evolution-redis; then
       stopped_redis=false
     else
       echo "Failed to restart backup-paused service: evolution-redis" >&2
@@ -89,7 +89,7 @@ restart_quiesced_services() {
     fi
   fi
   if [[ "$stopped_evolution" == true ]]; then
-    if "${compose[@]}" --profile evolution start evolution >/dev/null 2>&1; then
+    if "${compose[@]}" --profile evolution start evolution; then
       stopped_evolution=false
     else
       echo "Failed to restart backup-paused service: evolution" >&2
@@ -191,13 +191,13 @@ if service_running caddy; then
   stopped_caddy=true
 fi
 if [[ "$include_evolution" == true ]]; then
-  if evolution_service_running evolution-redis; then
-    "${compose[@]}" --profile evolution stop evolution-redis >/dev/null
-    stopped_redis=true
-  fi
   if evolution_service_running evolution; then
     "${compose[@]}" --profile evolution stop evolution >/dev/null
     stopped_evolution=true
+  fi
+  if evolution_service_running evolution-redis; then
+    "${compose[@]}" --profile evolution stop evolution-redis >/dev/null
+    stopped_redis=true
   fi
 fi
 
