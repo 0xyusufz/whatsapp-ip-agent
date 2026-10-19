@@ -10,6 +10,7 @@ export const UNIT_TEST_FILES = [
   'appLifecycle.test.ts',
   'engine.test.ts',
   'env.test.ts',
+  'n8nNotifier.test.ts',
   'origin.test.ts',
   'payloadParser.test.ts',
   'provider.test.ts',

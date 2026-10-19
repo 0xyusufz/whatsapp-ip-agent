@@ -20,6 +20,7 @@ services:
       retries: 5
 
   n8n:
+    profiles: ["n8n"]
     image: docker.n8n.io/n8nio/n8n:2.40.7
     restart: always
     environment:
@@ -29,8 +30,8 @@ services:
       - DB_POSTGRESDB_PORT=5432
       - DB_POSTGRESDB_USER=${POSTGRES_USER:?POSTGRES_USER is required}
       - DB_POSTGRESDB_PASSWORD=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
-      - N8N_ENCRYPTION_KEY=${N8N_ENCRYPTION_KEY:?N8N_ENCRYPTION_KEY is required}
-      - N8N_WEBHOOK_SECRET=${N8N_WEBHOOK_SECRET:?N8N_WEBHOOK_SECRET is required}
+      - N8N_ENCRYPTION_KEY=${N8N_ENCRYPTION_KEY:-}
+      - N8N_WEBHOOK_SECRET=${N8N_WEBHOOK_SECRET:-}
       - WEBHOOK_URL=${N8N_WEBHOOK_URL_EXTERNAL:-}
     volumes:
       - n8n_data:/home/node/.n8n
@@ -172,8 +173,8 @@ services:
       - ADMIN_PASSWORD_HASH=${ADMIN_PASSWORD_HASH:?ADMIN_PASSWORD_HASH is required}
       - JWT_SECRET=${JWT_SECRET:?JWT_SECRET is required}
       - ADMIN_SESSION_TTL_SECONDS=${ADMIN_SESSION_TTL_SECONDS:-36000}
-      - N8N_WEBHOOK_URL=http://n8n:5678/webhook/new-lead
-      - N8N_WEBHOOK_SECRET=${N8N_WEBHOOK_SECRET:?N8N_WEBHOOK_SECRET is required}
+      - N8N_WEBHOOK_URL=${N8N_WEBHOOK_URL:-}
+      - N8N_WEBHOOK_SECRET=${N8N_WEBHOOK_SECRET:-}
       - AI_PROVIDER=${AI_PROVIDER:-gemini}
       - AI_API_KEY=${AI_API_KEY:-}
       - AI_MODEL=${AI_MODEL:-}

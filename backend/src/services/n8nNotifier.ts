@@ -21,9 +21,9 @@ export interface N8nLeadPayload {
 
 export class N8nNotifier {
   async notifyNewLead(leadData: any): Promise<void> {
-    const webhookUrl = env.N8N_WEBHOOK_URL;
+    const webhookUrl = env.N8N_WEBHOOK_URL?.trim();
     if (!webhookUrl) {
-      return; // No-op
+      return;
     }
 
     const payload: N8nLeadPayload = {
