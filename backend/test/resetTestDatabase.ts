@@ -20,9 +20,7 @@ async function resetTestDatabase(): Promise<void> {
     `;
     const actualDatabaseName = result[0]?.databaseName;
     if (actualDatabaseName !== expectedDatabaseName) {
-      throw new Error(
-        `Refusing to reset test database: connected database is ${actualDatabaseName}, expected ${expectedDatabaseName}`
-      );
+      throw new Error('Test database identity check failed.');
     }
 
     await prisma.lead.deleteMany({});
@@ -35,6 +33,9 @@ async function resetTestDatabase(): Promise<void> {
 }
 
 resetTestDatabase().catch(() => {
-  console.error('Database reset failed; error details omitted to protect connection information.');
+  console.error(
+    'Test database reset failed. The designated test database may be unavailable or failed its identity check. ' +
+    'Error details are omitted to protect connection information.'
+  );
   process.exitCode = 1;
 });

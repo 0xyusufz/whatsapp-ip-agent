@@ -7,8 +7,12 @@
     "dev": "tsx watch src/server.ts",
     "build": "tsc",
     "start": "node dist/server.js",
-    "test": "tsx test/runAll.ts",
+    "test": "npm run test:unit",
+    "test:unit": "tsx test/runUnitTests.ts",
+    "test:integration": "tsx test/runAll.ts",
+    "test:all": "npm run test:unit && npm run test:integration",
     "retention:report": "node dist/scripts/reportApplicationDataRetention.js",
+    "retention:cleanup:dry-run": "node dist/scripts/cleanupApplicationDataRetention.js",
     "test:database-guard": "tsx --test test/testDatabaseConfig.test.ts",
     "prisma:migrate": "prisma migrate dev --name init --schema src/prisma/schema.prisma",
     "prisma:generate": "prisma generate --schema src/prisma/schema.prisma"

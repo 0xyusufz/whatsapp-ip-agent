@@ -103,7 +103,8 @@ host-installable templates in `ops/backup/systemd/`. They are not installed or
 enabled on a VPS by this repository. The timer is persistent, so a missed run
 may be started after the host comes back online. The service writes output to
 the systemd journal; an external failure notification channel is not yet
-configured and must be selected during rollout.
+configured and must be selected during rollout. This daily backup schedule is
+independent of the proposed monthly application-data cleanup.
 
 - Target schedule: one backup per day.
 - Target RPO: approximately 24 hours plus backup duration and any delay in
@@ -120,15 +121,38 @@ R2 credentials, or customer data.
 
 The backend provides `npm run retention:report` after a successful build. It is
 a strictly read-only, count-only report: it returns per-model counts of records
-excluded or marked as an **eligible candidate for review** under the 90-day
-policy. It does not delete or update application records and has no apply
-option.
+excluded or marked as an **eligible candidate for review**. Its cutoff is the
+report generation instant minus exactly 90 days (90 × 24 hours), calculated
+from the UTC instant without calendar rounding. Only records strictly older
+than that cutoff qualify; a record exactly at the cutoff does not. The current
+report is not a cleanup job and does not delete or update application records.
 
-The report preserves incomplete conversations, every Lead and its CRM records,
-pending/retryable/sending work, and ambiguous outbound outcomes. Completed
-inbound deduplication records and terminal outbound records may appear as old
-candidates for review; this does not authorize their deletion. No deletion
-workflow is currently implemented.
+The monthly review process remains intended for the last calendar day of each
+month, independently of the daily backup. This review cadence is separate from
+the fixed 90-day age threshold and does not imply approval to delete. The
+report is only a count-only review aid; it does not implement or schedule
+deletion. The report's age field also varies by model, so policy approval must
+confirm which records are genuinely unnecessary and which timestamp governs
+each approved category.
+
+Current report safeguards exclude all Leads, FollowUps, InternalNotes, and
+Activities; incomplete conversations; conversations with Leads; all
+ProcessedWhatsappMessage inbound deduplication records; pending, retryable, or
+sending outbound messages; and outbound records with ambiguous delivery
+outcomes. Old revoked or expired admin sessions, completed conversations with
+no Lead, and old sent or definitive-failed outbound messages may be counted as
+candidates for review. Candidate status is not approval to delete. Do not
+remove CRM history, inbound deduplication records, active conversations, or
+WhatsApp reliability records without explicit policy approval. A manual
+candidate-counting command exists, but it is report-only: deletion is not
+implemented through the supported command, and `--apply` is rejected.
+
+Do not enable destructive cleanup until the retention policy and recovery
+safeguards have been validated, including a successful backup and an isolated
+restore verification. Any future cleanup must record a non-sensitive summary
+of its outcome and per-model counts. Monthly cleanup scheduling and completion
+summaries are not implemented or verified. No deletion categories or recovery
+safeguards have been approved for destructive cleanup.
 
 The report reads multiple pages and calculates each model's counts separately.
 Concurrent application writes during a report can therefore make its counts

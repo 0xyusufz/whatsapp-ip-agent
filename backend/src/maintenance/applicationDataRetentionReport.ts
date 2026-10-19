@@ -1,8 +1,12 @@
 import type { PrismaClient } from '@prisma/client';
 import prisma from '../db/prisma';
-
-const PAGE_SIZE = 2_000;
-const AMBIGUOUS_DELIVERY_MARKER = 'delivery outcome unknown';
+import {
+  getApplicationDataRetentionCutoff,
+  isAdminSessionRetentionCandidate,
+  isConversationRetentionCandidate,
+  isOutboundMessageRetentionCandidate,
+  RETENTION_PAGE_SIZE
+} from './applicationDataRetentionPolicy';
 
 export interface RetentionModelCount {
   total: number;
@@ -41,7 +45,7 @@ async function countPaged<T extends CursorRow>(
     const rows = await readPage(cursor);
     total += rows.length;
     eligibleCandidatesForReview += rows.filter(isCandidate).length;
-    if (rows.length < PAGE_SIZE) break;
+    if (rows.length < RETENTION_PAGE_SIZE) break;
     cursor = rows[rows.length - 1].cursor;
   }
 
@@ -52,19 +56,11 @@ async function countPaged<T extends CursorRow>(
   };
 }
 
-function isAmbiguousDeliveryError(lastError: string | null): boolean {
-  return lastError?.toLowerCase().includes(AMBIGUOUS_DELIVERY_MARKER) ?? false;
-}
-
 export async function createApplicationDataRetentionReport(
   database: PrismaClient = prisma,
   generatedAt: Date = new Date()
 ): Promise<ApplicationDataRetentionReport> {
-  const cutoffDate = new Date(Date.UTC(
-    generatedAt.getUTCFullYear(),
-    generatedAt.getUTCMonth() - 2,
-    1
-  ));
+  const cutoffDate = getApplicationDataRetentionCutoff(generatedAt);
   const cutoff = cutoffDate.toISOString();
   const now = generatedAt;
 
@@ -73,9 +69,9 @@ export async function createApplicationDataRetentionReport(
       select: { id: true, createdAt: true, expiresAt: true, revokedAt: true },
       orderBy: { id: 'asc' },
       ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
-      take: PAGE_SIZE
+      take: RETENTION_PAGE_SIZE
     })).map(row => ({ ...row, cursor: row.id })),
-    row => row.createdAt < cutoffDate && (row.revokedAt !== null || row.expiresAt <= now)
+    row => isAdminSessionRetentionCandidate(row, cutoffDate, now)
   );
 
   const conversations = await countPaged(
@@ -88,9 +84,12 @@ export async function createApplicationDataRetentionReport(
       },
       orderBy: { id: 'asc' },
       ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
-      take: PAGE_SIZE
+      take: RETENTION_PAGE_SIZE
     })).map(row => ({ ...row, cursor: row.id })),
-    row => row.isCompleted && row.updatedAt < cutoffDate && row._count.leads === 0
+    row => isConversationRetentionCandidate({
+      ...row,
+      leadCount: row._count.leads
+    }, cutoffDate)
   );
 
   const leads = await countPaged(
@@ -98,7 +97,7 @@ export async function createApplicationDataRetentionReport(
       select: { id: true },
       orderBy: { id: 'asc' },
       ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
-      take: PAGE_SIZE
+      take: RETENTION_PAGE_SIZE
     })).map(row => ({ cursor: row.id })),
     () => false
   );
@@ -108,7 +107,7 @@ export async function createApplicationDataRetentionReport(
       select: { id: true },
       orderBy: { id: 'asc' },
       ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
-      take: PAGE_SIZE
+      take: RETENTION_PAGE_SIZE
     })).map(row => ({ cursor: row.id })),
     () => false
   );
@@ -118,7 +117,7 @@ export async function createApplicationDataRetentionReport(
       select: { id: true },
       orderBy: { id: 'asc' },
       ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
-      take: PAGE_SIZE
+      take: RETENTION_PAGE_SIZE
     })).map(row => ({ cursor: row.id })),
     () => false
   );
@@ -128,7 +127,7 @@ export async function createApplicationDataRetentionReport(
       select: { id: true },
       orderBy: { id: 'asc' },
       ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
-      take: PAGE_SIZE
+      take: RETENTION_PAGE_SIZE
     })).map(row => ({ cursor: row.id })),
     () => false
   );
@@ -138,7 +137,7 @@ export async function createApplicationDataRetentionReport(
       select: { messageId: true },
       orderBy: { messageId: 'asc' },
       ...(cursor ? { cursor: { messageId: cursor }, skip: 1 } : {}),
-      take: PAGE_SIZE
+      take: RETENTION_PAGE_SIZE
     })).map(row => ({ cursor: row.messageId })),
     () => false
   );
@@ -148,11 +147,9 @@ export async function createApplicationDataRetentionReport(
       select: { id: true, updatedAt: true, status: true, lastError: true },
       orderBy: { id: 'asc' },
       ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
-      take: PAGE_SIZE
+      take: RETENTION_PAGE_SIZE
     })).map(row => ({ ...row, cursor: row.id })),
-    row => ['sent', 'failed'].includes(row.status) &&
-      row.updatedAt < cutoffDate &&
-      !isAmbiguousDeliveryError(row.lastError)
+    row => isOutboundMessageRetentionCandidate(row, cutoffDate)
   );
 
   return {

@@ -11,9 +11,9 @@ import {
 const validEnvironment = {
   NODE_ENV: 'test',
   TEST_DATABASE_TARGET_ENVIRONMENT: 'test',
-  TEST_DATABASE_ALLOWED_PORT: '5432',
-  TEST_DATABASE_URL: 'postgresql://test_role:test_secret@db-test.internal:5432/whatsapp_agent_test',
-  TEST_DATABASE_ALLOWED_HOSTS: 'db-test.internal',
+  TEST_DATABASE_ALLOWED_PORT: '5544',
+  TEST_DATABASE_URL: 'postgresql://test_role:test_secret@127.0.0.1:5544/whatsapp_agent_test',
+  TEST_DATABASE_ALLOWED_HOSTS: '127.0.0.1',
   TEST_DATABASE_ALLOWED_USER: 'test_role',
   TEST_DATABASE_AUTHORIZED: 'true',
   TEST_DATABASE_RESET_AUTHORIZED: 'true'
@@ -54,6 +54,26 @@ test('process environment overrides .env.test safety configuration', () => {
   assert.strictEqual(environment.TEST_DATABASE_RESET_AUTHORIZED, 'true');
 });
 
+test('rejects environment overrides that broaden the pinned test endpoint', () => {
+  assert.throws(
+    () => validateTestDatabaseConfig({
+      ...validEnvironment,
+      TEST_DATABASE_URL: 'postgresql://test_role@process-db.internal:5545/whatsapp_agent_test',
+      TEST_DATABASE_ALLOWED_HOSTS: 'process-db.internal',
+      TEST_DATABASE_ALLOWED_PORT: '5545'
+    }, true),
+    /TEST_DATABASE_ALLOWED_HOSTS must be 127\.0\.0\.1/
+  );
+  assert.throws(
+    () => validateTestDatabaseConfig({
+      ...validEnvironment,
+      TEST_DATABASE_URL: 'postgresql://test_role@127.0.0.1:5545/whatsapp_agent_test',
+      TEST_DATABASE_ALLOWED_PORT: '5545'
+    }, true),
+    /TEST_DATABASE_ALLOWED_PORT must be 5544/
+  );
+});
+
 test('applies validated test database configuration to a child environment', () => {
   const environment: NodeJS.ProcessEnv = {
     DATABASE_URL: 'postgresql://app_role@old-app-db.internal:5432/application'
@@ -82,8 +102,8 @@ test('reader does not use DATABASE_URL when TEST_DATABASE_URL is missing', () =>
     NODE_ENV: 'test',
     TEST_DATABASE_TARGET_ENVIRONMENT: 'test',
     TEST_DATABASE_URL: '',
-    TEST_DATABASE_ALLOWED_HOSTS: 'db-test.internal',
-    TEST_DATABASE_ALLOWED_PORT: '5432',
+    TEST_DATABASE_ALLOWED_HOSTS: '127.0.0.1',
+    TEST_DATABASE_ALLOWED_PORT: '5544',
     TEST_DATABASE_ALLOWED_USER: 'test_role',
     TEST_DATABASE_AUTHORIZED: 'true',
     TEST_DATABASE_RESET_AUTHORIZED: 'true',
@@ -104,20 +124,20 @@ test('rejects missing test URL and an incorrect database name', () => {
   assert.throws(
     () => validateTestDatabaseConfig({
       ...validEnvironment,
-      TEST_DATABASE_URL: 'postgresql://test_role:test_secret@db-test.internal:5432/application'
+      TEST_DATABASE_URL: 'postgresql://test_role:test_secret@127.0.0.1:5544/application'
     }),
     /designated test database/
   );
 });
 
-test('requires a valid explicit host allowlist and rejects a disallowed host', () => {
+test('requires the pinned local test database host', () => {
   assert.throws(
     () => validateTestDatabaseConfig({ ...validEnvironment, TEST_DATABASE_ALLOWED_HOSTS: undefined }),
-    /TEST_DATABASE_ALLOWED_HOSTS is required/
+    /TEST_DATABASE_ALLOWED_HOSTS must be 127\.0\.0\.1/
   );
   assert.throws(
     () => validateTestDatabaseConfig({ ...validEnvironment, TEST_DATABASE_ALLOWED_HOSTS: '*' }),
-    /contains an invalid host/
+    /TEST_DATABASE_ALLOWED_HOSTS must be 127\.0\.0\.1/
   );
   assert.throws(
     () => validateTestDatabaseConfig({
@@ -128,22 +148,22 @@ test('requires a valid explicit host allowlist and rejects a disallowed host', (
   );
 });
 
-test('requires an explicitly approved port and rejects missing or unexpected ports', () => {
+test('requires the pinned local test database port', () => {
   assert.throws(
     () => validateTestDatabaseConfig({ ...validEnvironment, TEST_DATABASE_ALLOWED_PORT: undefined }),
-    /TEST_DATABASE_ALLOWED_PORT must be an explicit valid port/
+    /TEST_DATABASE_ALLOWED_PORT must be 5544/
   );
   assert.throws(
     () => validateTestDatabaseConfig({
       ...validEnvironment,
-      TEST_DATABASE_URL: `${validEnvironment.TEST_DATABASE_URL.replace(':5432', '')}`
+      TEST_DATABASE_URL: `${validEnvironment.TEST_DATABASE_URL.replace(':5544', '')}`
     }),
     /database port is not explicitly allowed/
   );
   assert.throws(
     () => validateTestDatabaseConfig({
       ...validEnvironment,
-      TEST_DATABASE_URL: validEnvironment.TEST_DATABASE_URL.replace(':5432/', ':5433/')
+      TEST_DATABASE_URL: validEnvironment.TEST_DATABASE_URL.replace(':5544/', ':5545/')
     }),
     /database port is not explicitly allowed/
   );
@@ -152,20 +172,20 @@ test('requires an explicitly approved port and rejects missing or unexpected por
       ...validEnvironment,
       TEST_DATABASE_ALLOWED_PORT: '65536'
     }),
-    /TEST_DATABASE_ALLOWED_PORT must be an explicit valid port/
+    /TEST_DATABASE_ALLOWED_PORT must be 5544/
   );
 });
 
 test('rejects malformed ports and all PostgreSQL URL query or fragment options', () => {
-  const baseUrl = validEnvironment.TEST_DATABASE_URL.replace(':5432/', ':');
+  const baseUrl = validEnvironment.TEST_DATABASE_URL.replace(':5544/', ':');
   for (const suffix of [
     'not-a-port/whatsapp_agent_test',
     '65536/whatsapp_agent_test',
-    '5432/whatsapp_agent_test?schema=public',
-    '5432/whatsapp_agent_test?host=other.internal',
-    '5432/whatsapp_agent_test?port=5433',
-    '5432/whatsapp_agent_test?user=other_role',
-    '5432/whatsapp_agent_test#fragment'
+    '5544/whatsapp_agent_test?schema=public',
+    '5544/whatsapp_agent_test?host=other.internal',
+    '5544/whatsapp_agent_test?port=5545',
+    '5544/whatsapp_agent_test?user=other_role',
+    '5544/whatsapp_agent_test#fragment'
   ]) {
     assert.throws(
       () => validateTestDatabaseConfig({
@@ -178,15 +198,15 @@ test('rejects malformed ports and all PostgreSQL URL query or fragment options',
 
 test('rejects empty or ambiguous PostgreSQL URL hosts, paths, and authority syntax', () => {
   const invalidUrls = [
-    'postgresql://test_role@:5432/whatsapp_agent_test',
-    'postgresql://test_role@db-test.internal:5432/',
-    'postgresql://test_role@db-test.internal:5432//whatsapp_agent_test',
-    'postgresql://test_role@db-test.internal:5432/application/../whatsapp_agent_test',
-    'postgresql://test_role@db-test.internal:5432/whatsapp_agent_test%2F',
-    'postgresql://test_role@db-test.internal:5432/whatsapp_agent_test%',
-    'postgresql://test_role@db-test.internal\\@other.internal:5432/whatsapp_agent_test',
-    'postgresql://test_role@other.internal@db-test.internal:5432/whatsapp_agent_test',
-    'postgresql://test_role@db-test.internal:05432/whatsapp_agent_test'
+    'postgresql://test_role@:5544/whatsapp_agent_test',
+    'postgresql://test_role@127.0.0.1:5544/',
+    'postgresql://test_role@127.0.0.1:5544//whatsapp_agent_test',
+    'postgresql://test_role@127.0.0.1:5544/application/../whatsapp_agent_test',
+    'postgresql://test_role@127.0.0.1:5544/whatsapp_agent_test%2F',
+    'postgresql://test_role@127.0.0.1:5544/whatsapp_agent_test%',
+    'postgresql://test_role@127.0.0.1\\@other.internal:5544/whatsapp_agent_test',
+    'postgresql://test_role@other.internal@127.0.0.1:5544/whatsapp_agent_test',
+    'postgresql://test_role@127.0.0.1:05544/whatsapp_agent_test'
   ];
 
   for (const TEST_DATABASE_URL of invalidUrls) {
@@ -199,7 +219,7 @@ test('rejects empty or ambiguous PostgreSQL URL hosts, paths, and authority synt
 
 test('accepts a decoded test database path and safely escaped credentials', () => {
   const TEST_DATABASE_URL =
-    'postgresql://test_role:synthetic%40password@db-test.internal:5432/%77hatsapp_agent_test';
+    'postgresql://test_role:synthetic%40password@127.0.0.1:5544/%77hatsapp_agent_test';
 
   assert.doesNotThrow(() => validateTestDatabaseConfig({
     ...validEnvironment,
@@ -215,7 +235,7 @@ test('requires an explicitly approved test database role', () => {
   assert.throws(
     () => validateTestDatabaseConfig({
       ...validEnvironment,
-      TEST_DATABASE_URL: 'postgresql://application_role:test_secret@db-test.internal:5432/whatsapp_agent_test'
+      TEST_DATABASE_URL: 'postgresql://application_role:test_secret@127.0.0.1:5544/whatsapp_agent_test'
     }),
     /database user does not match/
   );
@@ -257,8 +277,8 @@ test('accepts a valid explicitly approved test configuration without requiring r
   const { TEST_DATABASE_RESET_AUTHORIZED: _resetAuthorization, ...testOnlyEnvironment } = validEnvironment;
   assert.deepStrictEqual(validateTestDatabaseConfig(testOnlyEnvironment), {
     databaseUrl: validEnvironment.TEST_DATABASE_URL,
-    allowedHosts: ['db-test.internal'],
-    allowedPort: 5432,
+    allowedHosts: ['127.0.0.1'],
+    allowedPort: 5544,
     allowedUser: 'test_role'
   });
 });

@@ -3,6 +3,8 @@ import path from 'node:path';
 import dotenv from 'dotenv';
 
 const TEST_DATABASE_NAME = 'whatsapp_agent_test';
+const TEST_DATABASE_HOST = '127.0.0.1';
+const TEST_DATABASE_PORT = 5544;
 const TEST_ENV_FILE = path.resolve(__dirname, '../.env.test');
 
 export interface TestDatabaseEnvironment {
@@ -100,25 +102,19 @@ export function validateTestDatabaseConfig(
   }
 
   const rawAllowedHosts = environment.TEST_DATABASE_ALLOWED_HOSTS?.trim();
-  if (!rawAllowedHosts) {
-    throw new Error('Refusing database test operation: TEST_DATABASE_ALLOWED_HOSTS is required');
+  if (rawAllowedHosts !== TEST_DATABASE_HOST) {
+    throw new Error(`Refusing database test operation: TEST_DATABASE_ALLOWED_HOSTS must be ${TEST_DATABASE_HOST}`);
   }
-  const allowedHosts = rawAllowedHosts.split(',').map(host => host.trim().toLowerCase());
-  if (allowedHosts.some(host => !/^(?:\[[0-9a-f:.]+\]|[a-z0-9._-]+)$/i.test(host))) {
-    throw new Error('Refusing database test operation: TEST_DATABASE_ALLOWED_HOSTS contains an invalid host');
-  }
-  if (!allowedHosts.includes(parsedUrl.hostname.toLowerCase())) {
+  const allowedHosts = [TEST_DATABASE_HOST];
+  if (parsedUrl.hostname.toLowerCase() !== TEST_DATABASE_HOST) {
     throw new Error('Refusing database test operation: database host is not explicitly allowed');
   }
 
   const rawAllowedPort = environment.TEST_DATABASE_ALLOWED_PORT?.trim();
-  if (!rawAllowedPort || !/^[1-9]\d{0,4}$/.test(rawAllowedPort)) {
-    throw new Error('Refusing database test operation: TEST_DATABASE_ALLOWED_PORT must be an explicit valid port');
+  if (rawAllowedPort !== String(TEST_DATABASE_PORT)) {
+    throw new Error(`Refusing database test operation: TEST_DATABASE_ALLOWED_PORT must be ${TEST_DATABASE_PORT}`);
   }
-  const allowedPort = Number(rawAllowedPort);
-  if (allowedPort > 65535) {
-    throw new Error('Refusing database test operation: TEST_DATABASE_ALLOWED_PORT must be an explicit valid port');
-  }
+  const allowedPort = TEST_DATABASE_PORT;
   if (!parsedUrl.port || Number(parsedUrl.port) !== allowedPort) {
     throw new Error('Refusing database test operation: database port is not explicitly allowed');
   }

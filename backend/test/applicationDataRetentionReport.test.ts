@@ -5,7 +5,7 @@ import { createApplicationDataRetentionReport } from '../src/maintenance/applica
 
 const day = 24 * 60 * 60 * 1_000;
 const now = new Date('2026-10-18T00:00:00.000Z');
-const cutoff = new Date('2026-08-01T00:00:00.000Z');
+const cutoff = new Date(now.getTime() - 90 * day);
 
 const mutationMethods = [
   'create',
@@ -232,8 +232,42 @@ test('reports zero totals and candidates for an empty dataset', async () => {
   }
 });
 
-test('uses UTC calendar-month cutoffs across month and year boundaries', async () => {
+test('uses a strict 90-day UTC cutoff for just-newer, exact, and just-older records', async () => {
+  const exactCutoff = cutoff;
+  const justNewer = new Date(exactCutoff.getTime() + 1);
+  const justOlder = new Date(exactCutoff.getTime() - 1);
   const database = databaseFixture({
+    adminSession: [
+      { id: 'just-newer', createdAt: justNewer, expiresAt: now, revokedAt: now },
+      { id: 'exact-cutoff', createdAt: exactCutoff, expiresAt: now, revokedAt: now },
+      { id: 'just-older', createdAt: justOlder, expiresAt: now, revokedAt: now }
+    ],
+    conversation: [
+      { id: 'conversation-newer', updatedAt: justNewer, isCompleted: true, _count: { leads: 0 } },
+      { id: 'conversation-exact', updatedAt: exactCutoff, isCompleted: true, _count: { leads: 0 } },
+      { id: 'conversation-older', updatedAt: justOlder, isCompleted: true, _count: { leads: 0 } }
+    ],
+    lead: [],
+    followUp: [],
+    internalNote: [],
+    activity: [],
+    processedWhatsappMessage: [],
+    whatsappOutboundMessage: [
+      { id: 'outbound-newer', updatedAt: justNewer, status: 'sent', lastError: null },
+      { id: 'outbound-exact', updatedAt: exactCutoff, status: 'sent', lastError: null },
+      { id: 'outbound-older', updatedAt: justOlder, status: 'sent', lastError: null }
+    ]
+  });
+
+  const report = await createApplicationDataRetentionReport(database, now);
+  assert.strictEqual(report.cutoff, exactCutoff.toISOString());
+  assert.strictEqual(report.models.adminSessions.eligibleCandidatesForReview, 1);
+  assert.strictEqual(report.models.conversations.eligibleCandidatesForReview, 1);
+  assert.strictEqual(report.models.whatsappOutboundMessages.eligibleCandidatesForReview, 1);
+});
+
+test('calculates the 90-day threshold from the UTC instant across date boundaries', async () => {
+  const emptyRows = {
     adminSession: [],
     conversation: [],
     lead: [],
@@ -242,19 +276,23 @@ test('uses UTC calendar-month cutoffs across month and year boundaries', async (
     activity: [],
     processedWhatsappMessage: [],
     whatsappOutboundMessage: []
-  });
-
-  const octoberReport = await createApplicationDataRetentionReport(
-    database,
-    new Date('2026-10-18T00:00:00.000Z')
+  };
+  const reportAtMonthBoundary = await createApplicationDataRetentionReport(
+    databaseFixture(emptyRows),
+    new Date('2027-01-01T00:30:00.000Z')
   );
-  const januaryReport = await createApplicationDataRetentionReport(
-    database,
-    new Date('2027-01-18T00:00:00.000Z')
+  const reportAcrossLeapDay = await createApplicationDataRetentionReport(
+    databaseFixture(emptyRows),
+    new Date('2024-05-31T23:30:00.000Z')
+  );
+  const reportWithEquivalentOffset = await createApplicationDataRetentionReport(
+    databaseFixture(emptyRows),
+    new Date('2026-10-18T02:00:00.000+02:00')
   );
 
-  assert.strictEqual(octoberReport.cutoff, '2026-08-01T00:00:00.000Z');
-  assert.strictEqual(januaryReport.cutoff, '2026-11-01T00:00:00.000Z');
+  assert.strictEqual(reportAtMonthBoundary.cutoff, '2026-10-03T00:30:00.000Z');
+  assert.strictEqual(reportAcrossLeapDay.cutoff, '2024-03-02T23:30:00.000Z');
+  assert.strictEqual(reportWithEquivalentOffset.cutoff, cutoff.toISOString());
 });
 
 test('paginates beyond the report page size and counts rows on both pages', async () => {

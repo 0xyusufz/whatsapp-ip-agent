@@ -1,6 +1,8 @@
 # Security and regression inspection
 
-**Snapshot:** 2026-10-11 11:17 (+05:30). This records the read-only inspection report already delivered in the preceding conversation plus a fresh pure decoder test run. It is not a guarantee of zero vulnerabilities or bugs.
+**Original snapshot:** 2026-10-11 11:17 (+05:30). This records the original read-only inspection. It is not a guarantee of zero vulnerabilities or bugs.
+
+**Follow-up review:** 2026-10-19. The current decoder source and regression test were rechecked, and the isolated decoder suite passed 16/16 tests.
 
 ## User intent, operationalized
 
@@ -8,13 +10,13 @@ Inspect only the current backend/frontend detail-redesign diff and its dependenc
 
 ## Current verdict
 
-**Pass with caveats.** No critical, high, or medium finding was identified in static review. One low-severity malformed-input robustness issue was reproduced with a synthetic value. No source changes were made in response.
+**Pass with caveats.** No critical, high, or medium finding was identified in the reviewed source. Follow-up review found that the prior malformed-input finding is stale for the specific tested input: current source and its regression test show `{ toString: 1 }` is decoded without throwing. The isolated decoder suite passed 16/16 tests on 2026-10-19. Broader malformed-value behavior and production reachability remain unverified. No application source changes were made.
 
 ### Finding
 
 | Severity | File / function | Evidence | Minimal remedy if separately authorized |
 |---|---|---|---|
-| LOW | `backend/src/engine/answerDecoder.ts`, `stringifyAnswer` and `decodeConversationDisplayAnswers` (approximately lines 71–96) | A synthetic JSON-shaped recognized answer with a non-callable own `toString` property passes `stringifyAnswer` via `JSON.stringify`, then reaches `decodeAnswers`, where `String(value)` throws `TypeError`. A local in-memory probe reproduced the exception without database access. Normal questionnaire values are expected to be strings; exploitability through ordinary flow is unconfirmed. | Prevent non-scalar malformed values from entering shared `decodeAnswers`; retain them via a safe fallback representation, with focused regression tests. Do not change until authorized. |
+| INFORMATIONAL / CAVEAT | `backend/src/engine/answerDecoder.ts`, `stringifyAnswerValue` and `decodeConversationDisplayAnswers`; `backend/test/answerDecoder.test.ts` | The prior claim that `{ toString: 1 }` throws is contradicted by the current regression test and implementation: conversion errors in `stringifyAnswerValue` fall back to JSON serialization. The test expects the JSON string as both raw and display value. The isolated decoder suite passed 16/16 tests on 2026-10-19. Other unusual values were not exhaustively tested; broader malformed-input behavior and production reachability remain unverified. | No code change indicated for the tested input. Investigate further only if a concrete failure is established and separately authorized. |
 
 **Compatibility/data caveat:** `GET /admin/conversations/:id` already returned raw conversation `data`; the redesign retains it and adds `decodedAnswers`. The UI renders only decoded answers, but an authorized API caller still receives the pre-existing raw JSON, potentially including `_conversationMeta`. This is not newly introduced by this diff, but it means the API response itself is not metadata-free.
 
@@ -22,7 +24,7 @@ Inspect only the current backend/frontend detail-redesign diff and its dependenc
 
 | Item | Scope | Evidence to inspect | Risk | Status | Findings |
 |---|---|---|---|---|---|
-| Diff boundary and Git state | Seven expected paths | `git status`, all staged/unstaged diffs | Unrelated core changes | PASS | Seven expected files only; no staged or untracked paths; diff check clean |
+| Git state during follow-up | Current working tree | `git status --short` | Accidental changes or loss of existing work | PASS WITH CAVEAT | No tracked or staged changes were reported; two untracked paths (`backend/tsx`, `backend/whatsapp-ip-agent-backend@1.0.0`) were present and left untouched. The original seven-file scope was not revalidated against a fresh full diff in this follow-up. |
 | Route registration/auth | Admin endpoint | `backend/src/routes/admin.ts`, `middleware/auth.ts`, `app.ts` | Unauthorized access | PASS | Protected scope uses origin and server-session auth hooks; admin subject and active session required |
 | Record scoping | Detail service/query | `backend/src/services/adminLeadService.ts` | ID manipulation / unintended records | PASS | One incomplete row selected by ID; no join or multi-record lookup; no per-customer ownership model exists in inspected schema |
 | Response compatibility | Endpoint/type | Route response, `frontend/src/types/index.ts`, consumers | Caller regression / overexposure | PASS WITH CAVEAT | Existing fields retained; optional `decodedAnswers` added. Existing raw `data` remains in response |
@@ -30,7 +32,7 @@ Inspect only the current backend/frontend detail-redesign diff and its dependenc
 | Metadata/empty filtering | Decoder | Decoder implementation/tests | Internal metadata or blank answers shown | PASS | `flowType`, `_conversationMeta`, nullish and whitespace-only values omitted |
 | Phone duplicate handling | Decoder | Normalized-digit comparison/tests | Different contact answer discarded | PASS | Suppression requires non-empty matching normalized digits; nonmatching answer retained |
 | Unknown/legacy/prototype keys | Decoder | Fallback, own-property check, tests | Data loss/prototype confusion | PASS | Unknown keys retained; own-property lookup; test covers `constructor` and `__proto__` |
-| Malformed JSON-like values | Decoder | `stringifyAnswer`, shared `decodeAnswers`; synthetic probe | Request exception/availability | FAIL (LOW) | Reproduced TypeError for non-callable own `toString` on a recognized key |
+| Malformed JSON-like values | Decoder and isolated unit tests | Current decoder implementation, regression test, and 16 passing decoder tests | Request exception/availability | PASS WITH CAVEAT | The previously reported `{ toString: 1 }` exception is not reproduced by current code or its test. Other malformed values and ordinary application reachability remain unverified. |
 | Frontend rendering | Detail page/API client | JSX rendering, `fetchApi` | XSS or accidental raw data display | PASS | Decoded answers rendered as ordinary text; raw `data` is not rendered by this page; no unsafe HTML was introduced |
 | Missing/invalid progress and empty data | Page/type | Detail page and type | Misleading progress or crash | PASS | Nonfinite/nonpositive total produces “Progress unavailable”; missing `decodedAnswers` defaults to empty; empty message present |
 | Navigation/loading/error | Detail UI | Detail page, shared API client | Workflow regression | PASS | Back link retains date-range navigation; loading, 404/error states, and 401 redirect path remain |

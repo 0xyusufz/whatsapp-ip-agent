@@ -113,6 +113,34 @@ supported by production backup and restore-drill evidence.
 - **PENDING** Monitor VPS disk space, Docker health, PostgreSQL availability,
   R2 access, and backup repository health.
 
+## Monthly application-data cleanup
+
+The intended review schedule is the last calendar day of each month and must
+remain independent of the daily Cloudflare R2 backup. The backend retention
+report uses a strict 90-day age threshold: its cutoff is the UTC generation
+instant minus exactly 90 days (90 × 24 hours), with only records strictly
+older than that instant counted as candidates. The report and manual
+candidate-counting command remain report-only, `--apply` is rejected, and no
+cleanup scheduler exists. Monthly review cadence does not authorize deletion.
+
+- **PENDING** Resolve and explicitly approve which record categories are
+  genuinely unnecessary, the age field for each approved category, and the
+  scheduler timezone if a destructive job is later approved. A report
+  candidate is not deletion authorization.
+- **PENDING** Preserve the current exclusions: Leads and CRM history,
+  follow-ups, internal notes, activities, inbound WhatsApp deduplication
+  records, incomplete/active conversations, pending/retryable/sending outbound
+  work, and ambiguous delivery outcomes.
+- **PENDING** Validate the retention policy against business and operational
+  requirements and confirm recovery safeguards before implementing or enabling
+  any destructive cleanup. This includes a successful backup and isolated
+  restore verification; neither is currently established by repository
+  evidence.
+- **PENDING** Only after approval and validation, implement and review a
+  cleanup job scheduled for month-end, independent of the daily backup timer.
+  Record a non-sensitive completion summary and per-model counts, and verify
+  that only explicitly approved records are removed.
+
 ## VPS migration and recovery
 
 - **PENDING** Document the VPS A to VPS B recovery owner, access path, and
