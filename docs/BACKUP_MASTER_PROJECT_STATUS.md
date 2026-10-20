@@ -22,18 +22,18 @@ volumes, backup scheduling and alerting, isolated restore verification, and a
 reviewable 90-day application-data retention policy.
 
 It excludes unrelated application changes and n8n development. The backup
-scripts currently include n8n data; this scope mismatch is recorded below and
-does not authorize changing or operating n8n.
+The staging backup explicitly sets `BACKUP_N8N_ENABLED=false`; this excludes
+n8n from that staging backup and does not authorize changing or operating n8n.
 
 ## 2. Final requirements and acceptance criteria
 
 | Requirement | Status | Current evidence and next action |
 |---|---|---|
-| Read the correct existing R2 Restic repository | **CONFIRMED FOR STAGING ACCESS** | The staging backup operation used snapshot `344783dd`; access succeeded sufficiently to complete backup, integrity check, and verifier snapshot reads. The account endpoint and bucket lifecycle settings are not documented as independently audited here. |
-| Automatically back up required application data daily | **IN PROGRESS** | One staging backup completed successfully. Daily scheduling and stale-backup alerting remain pending and unverified. |
+| Read/write the intended staging R2 Restic repository | **CONFIRMED FOR STAGING ACCESS** | Read-only listing confirmed snapshot `32f4f867` in `whatsapp-agent-staging`; a manual staging backup created it successfully. R2 bucket lifecycle settings remain unverified. |
+| Automatically back up required application data daily | **SCHEDULED — FIRST OVERNIGHT RUN PENDING** | Per-user Mac LaunchAgents are registered for 02:00 IST backup and 03:00 IST status check. A manual backup succeeded; no overnight scheduled run has yet been confirmed. |
 | Verify every backup and retain snapshots indefinitely | **IN PROGRESS** | The staging Restic integrity check passed with no errors. The script has no `forget`/`prune`; R2 lifecycle expiry and external deletion controls remain unverified. |
-| Recover the snapshot into disposable resources | **VERIFIED — LIMITED SCOPE** | The isolated verifier passed for application, n8n, and Evolution database dumps, representative queries, and non-empty volume archives. This is not a complete fresh-host disaster-recovery drill. |
-| Automate failure and stale-backup alerts | **NOT STARTED** | The systemd templates do not configure alerts; the docs mark an out-of-band alert channel as pending. Choose and test a redacted channel. |
+| Recover the snapshot into disposable resources | **VERIFIED — LIMITED SCOPE** | The isolated verifier passed for snapshot `32f4f867`, which excludes n8n; this is not a complete fresh-host disaster-recovery drill. |
+| Automate failure and stale-backup alerts | **CONFIGURED — ISOLATED BEHAVIOR TESTED** | Resend test email delivery succeeded and local alert config has owner-only permissions. Failure/deduplication/recovery behavior passed isolated tests; no real production backup failure was used to test alerts. |
 | Maintain a strict 90-day UTC retention report | **IMPLEMENTED** | Shared policy subtracts exactly 90 × 24 hours from report generation time; all candidate predicates use strict `< cutoff`. Boundary and UTC-offset tests exist. |
 | Delete only approved eligible application records automatically | **BLOCKED** | Cleanup remains report-only and the CLI rejects `--apply`. No deletion categories/recovery safeguards have been approved and backup/restore gates remain unmet. Preserve this block until explicit policy approval and safe isolated validation. |
 | Deploy the verified setup to the client's VPS | **NOT STARTED** | Host identity/access, VPS configuration, and live operation evidence are not established. Deploy only after local acceptance and separate authorization. |
@@ -142,12 +142,14 @@ staging or production as part of this documentation milestone.
 
 ## 5. Current verified status
 
-**Local staging snapshot, 2026-10-20 (Mac):**
+**Current operational status, 2026-10-20 (Mac); Git details below are
+historical information from the earlier backup task:**
 
-- Git branch `main`, HEAD `a7229eb8ad7037786dcdbc266c3af299ad036850`
-  (`Update n8n notification tests and Docker configuration`) at the start of
-  the backup milestone documentation task.
-- That task's starting tree had modifications only in
+- Historical Git snapshot: branch `main`, HEAD
+  `a7229eb8ad7037786dcdbc266c3af299ad036850`
+  (`Update n8n notification tests and Docker configuration`) at that task's
+  start. This is not a statement of current HEAD or remote/push status.
+- Historical starting-tree state for that task: modifications only in
   `ops/backup/backup.sh` and `ops/backup/verify-restore.sh`; four pre-existing
   untracked zero-byte paths were preserved. This status document was also
   untracked. No changes were staged.
@@ -163,11 +165,19 @@ staging or production as part of this documentation milestone.
   absent; this blocker was later superseded by the successful staging backup
   and verification milestone recorded in §21. No credential values are
   included here.
-- The user-provided staging milestone identifies snapshot `344783dd`; it does
-  not establish R2 lifecycle settings, indefinite object retention, or the
-  client's VPS state.
-- No database query, backup, restore, verifier, cleanup, migration, container
-  lifecycle action, or R2 access occurred in this status check.
+- Manual staging backup created snapshot `32f4f867` in the intended
+  `whatsapp-agent-staging` repository; the read-only listing confirmed it.
+- Isolated restore verification of `32f4f867` passed with exit status 0.
+  Snapshot `344783dd` remains preserved; its manifest has a blank line and its
+  restore verification failed. Do not modify it.
+- Both per-user Mac LaunchAgents are registered: backup at 02:00 IST and
+  status check at 03:00 IST. An overnight scheduled backup has not yet been
+  confirmed. The Mac must be powered on; sleep may delay execution.
+- All 12 `ops/backup/macos/test-backup-agent.sh` tests passed. Resend test
+  delivery succeeded to the configured Gmail address; local alert
+  configuration is owner-only. Alert transitions were tested in isolation,
+  not through a real production backup failure.
+- No current client-VPS deployment or R2 lifecycle evidence is established.
 
 **Client VPS:** Host identity/access and all live VPS/R2 backup facts remain
 **UNKNOWN**.
@@ -186,12 +196,15 @@ staging or production as part of this documentation milestone.
 
 - This status document is being established as the single progress record for
   the backup/restore/retention workstream.
-- The Mac staging environment has one successful backup and a limited
-  isolated database/archive verification for snapshot `344783dd`.
-- Daily backup scheduling, stale-success/failure alerting, R2 lifecycle
-  verification, and a complete fresh-host recovery remain outstanding.
-- The n8n optional-configuration change is now present in the observed HEAD
-  commit `a7229eb`; it is outside this workstream and was not changed here.
+- The Mac staging environment has a successful manual backup and isolated
+  database/archive verification for snapshot `32f4f867`. The prior
+  `344783dd` snapshot is preserved but its manifest caused verifier failure.
+- LaunchAgents are registered and the Resend test email succeeded; the first
+  overnight scheduled backup is still unconfirmed. R2 lifecycle verification
+  and a complete fresh-host recovery remain outstanding.
+- At the earlier Git observation, the n8n optional-configuration change was
+  present in HEAD `a7229eb`; this historical fact is outside this workstream
+  and was not changed here.
 - Four pre-existing zero-byte untracked paths remain untouched:
   `backend/node`, `backend/npm`, `backend/tsx`, and
   `backend/whatsapp-ip-agent-backend@1.0.0`.
@@ -203,10 +216,10 @@ staging or production as part of this documentation milestone.
    indefinitely; never run `restic forget` or `restic prune`.
 2. Conduct a full fresh-host recovery drill using disposable resources,
    without public traffic or live WhatsApp delivery.
-3. Select, install, and test a Mac-compatible daily scheduler (the Linux
-   systemd templates are not a macOS scheduler); separately verify the
-   client's Linux schedule.
-4. Define, install, and test non-sensitive failure and stale-success alerts.
+3. Confirm a successful overnight Mac scheduled run; separately verify the
+   client's Linux schedule before VPS deployment.
+4. Monitor Resend failure/stale/recovery delivery in operation; current
+   delivery testing and transition tests are not a production failure test.
 5. Schedule the monthly retention report only after approval; keep it
    report-only. No live database cleanup is authorized.
 6. Rotate development credentials under an approved procedure and verify
@@ -226,8 +239,8 @@ staging or production as part of this documentation milestone.
   credentials or environment-file values in logs, screenshots, tickets, or
   chat.
 - Restic provides encrypted repository data when correctly configured with
-  the password file; staging backup and verification succeeded for snapshot
-  `344783dd`, but R2 lifecycle behavior has not been verified.
+  the password file; manual staging backup and isolated verification succeeded
+  for snapshot `32f4f867`, but R2 lifecycle behavior has not been verified.
 - The repository's intended snapshot policy is indefinite retention. Do not
   add Restic pruning, snapshot deletion, or R2 lifecycle expiry.
 - Backup artifacts are plaintext in a temporary local workspace before
@@ -245,15 +258,18 @@ staging or production as part of this documentation milestone.
 globals, volume archives, integrity check, and indefinite snapshots. The
 systemd timer template specifies 02:00 UTC and persistent missed-run handling.
 
-**Actual operation:** one staging backup completed successfully for snapshot
-`344783dd`, and the recorded integrity check passed. This does not verify a
-recurring schedule or current local credential-file permissions. The Mac's
-timer mechanism must be selected rather than assuming Linux systemd applies.
+**Actual operation:** a manual staging backup completed successfully for
+snapshot `32f4f867`, and its isolated verifier passed. A prior snapshot
+`344783dd` has a blank-line manifest and failed verifier validation; it remains
+unchanged. The Mac LaunchAgents are registered and the local alert test
+email was delivered, but no overnight scheduled run is yet confirmed. The
+Mac must be powered on for jobs to run; sleep may delay execution.
 
-**Before execution:** confirm repository identity/configuration, expected
-snapshot inclusion, service pause/restart effects, local disk capacity,
-permissions, and an approved maintenance window. Never run backup against
-unverified target configuration.
+**Before future operations:** retain all snapshots and review R2 lifecycle
+settings; never run `restic forget`, `restic prune`, or any object
+expiry/deletion operation. Review service pause/restart effects, local disk
+capacity, permissions, and an approved maintenance window before operational
+changes.
 
 ## 11. Restore and disaster recovery workflow
 
@@ -321,12 +337,15 @@ complete policy for every model's timestamp or relational retention behavior.
   root with `UMask=0077`.
 - **Installed/active status:** unknown on any VPS. Templates alone do not
   install or enable a schedule.
-- **Mac staging:** no launchd configuration exists in the inspected project;
-  `systemctl` is unavailable on this Mac. Choose a macOS-compatible mechanism
-  only after approving its operational behavior.
-- **Failure alerts:** no alert handler/channel is implemented in the
-  templates. Configure alerts for nonzero service result and stale last
-  success, then test them without leaking secrets or customer data.
+- **Mac staging:** both per-user LaunchAgents are registered on this Mac:
+  backup at 02:00 IST and status check at 03:00 IST. The repository plists are
+  templates; registered jobs use local copies. `systemctl` is unavailable on
+  this Mac; launchd sleep/power-off behavior is not equivalent to systemd
+  `Persistent=true`. The Mac must be powered on; sleep may delay execution.
+- **Failure alerts:** Resend is configured locally outside Git. A test email
+  was delivered to the configured Gmail address, and the local alert
+  configuration has owner-only permissions. Failure/recovery transitions
+  passed isolated tests, but no real production failure was induced.
 - **Monthly retention:** no scheduler exists and report-only mode remains.
 
 ## 15. Testing and validation evidence
@@ -338,11 +357,12 @@ complete policy for every model's timestamp or relational retention behavior.
 | n8n notifier focused tests/build | Previously reported in the separate n8n configuration task. | Unrelated to backup correctness; no DB-backed test was run for this milestone. |
 | `git diff --check` | Passed during this documentation milestone. | Read-only. |
 | Compose status and configuration-file presence | Refreshed on Mac 2026-10-19; backend/PostgreSQL/Evolution/Redis healthy, frontend/Caddy running. | Read-only metadata; no database query. |
-| Restic repository access/integrity | **Staging milestone passed** for backup snapshot `344783dd`; repository integrity check reported no errors. | Snapshot processing: 33.948 MiB processed, 10.332 MiB added. The original Phase 1 attempts before credential provisioning were blocked. |
-| Backup script | **Staging milestone passed**; command exited status 0. | A real staging backup was run by the operator; this document task did not rerun it. |
-| Isolated restore verifier | **Staging milestone passed**, limited scope. | Application, n8n, and Evolution DB dumps restored; conversations/leads representative queries and Evolution DB query passed; volume archives extracted and checked non-empty. Disposable PostgreSQL used `--network none`. |
+| Restic repository access/integrity | **Staging access confirmed** for `whatsapp-agent-staging`; snapshot `32f4f867` was listed after the successful backup. | R2 lifecycle behavior remains unverified. Earlier snapshot `344783dd` is preserved but has a blank-line manifest and failed isolated verification. |
+| Backup script | **Manual staging backup passed** for snapshot `32f4f867`. | A real staging backup was run by the operator; no overnight scheduled backup is yet confirmed. |
+| Isolated restore verifier | **Passed for snapshot `32f4f867`**, limited scope. | Isolated verifier completed with exit status 0. It used a disposable PostgreSQL container with `--network none`; production data and volumes were not modified. |
 | Post-backup services | **Staging milestone reported** | All six core Compose services were running; PostgreSQL, backend, Evolution, and Redis reported healthy. This is point-in-time status, not ongoing monitoring. |
 | Bash syntax and diff checks | **Passed** for both backup scripts and `git diff --check`. | Commands run during this documentation task; no backup, restore, Docker, or database operation was run here. |
+| Mac backup-agent tests | **All 12 passed** in `ops/backup/macos/test-backup-agent.sh`. | Isolated fixtures/stubs; failure/recovery alert transitions tested without inducing a production backup failure. |
 | Restore script / cleanup / migrations | Not run. | Database mutation prohibited. |
 
 Do not run database-backed integration tests until an isolated test database is
@@ -354,9 +374,10 @@ cleanup tests.
 1. **R2 retention is unverified:** the staging snapshot and Restic integrity
    check passed, but R2 lifecycle rules and external deletion controls have
    not been verified.
-2. **Recovery evidence is limited:** snapshot `344783dd` passed the isolated
-   database/archive verifier, but this is not a complete fresh-host recovery
-   or full application service restore.
+2. **Recovery evidence is limited:** snapshot `32f4f867` passed isolated
+   verification, but this is not a complete fresh-host recovery or full
+   application service restore. Snapshot `344783dd` remains preserved; its
+   manifest contains a blank line and its isolated verification failed.
 3. **Service interruption:** backup may stop Caddy and, for Evolution,
    Evolution/Redis; an unsuccessful restart makes the script fail.
 4. **Verifier scope:** its disposable PostgreSQL container runs with
@@ -367,11 +388,12 @@ cleanup tests.
 6. **External deletion:** no pruning appears in the backup script, but R2
    lifecycle rules and manual/external deletion remain unknown. Indefinite
    retention is not proven until those are checked.
-7. **No failure alerting or measured RPO/RTO:** documented objectives are
-   targets only.
-8. **Scope mismatch:** scripts include n8n database/volume data despite the
-   current intention not to offer n8n to the client. Do not alter backup scope
-   without a separate approved decision.
+7. **Alert coverage and measured RPO/RTO:** email/tested transitions are
+   configured, but a real production failure has not exercised the alert path;
+   documented RPO/RTO objectives remain targets only.
+8. **Backup scope:** the verified staging configuration explicitly excludes
+   n8n. Confirm scope separately before changing backup configuration for
+   another deployment.
 9. **Retention policy not destructive-ready:** report candidate rules are
    narrow but do not constitute approved deletion categories or recovery
    safeguards.
@@ -411,7 +433,9 @@ report-only; preserve all Git changes and secrets.
 | 2026-10-19 | Current R2 config check found required host files absent and no inspected Restic/R2 variable names in `.env.prod`. | Read-only; R2 access not attempted. |
 | 2026-10-19 | Master status document created from source, docs, current Git state, and read-only Mac container/config metadata. | Documentation only; no operational change. |
 | 2026-10-19 | Phase 1 local configuration inspection | Initially **BLOCKED** because required configuration/password files were absent. This was later superseded by the staging milestone below. |
-| 2026-10-20 | Staging backup and isolated restore verification | Snapshot `344783dd`; backup exit 0; Restic integrity check passed; 33.948 MiB processed / 10.332 MiB added. Isolated verifier passed for application, n8n, Evolution DBs, representative queries, and non-empty volume archives; PostgreSQL used `--network none`. Six core Compose services were running afterward; PostgreSQL/backend/Evolution/Redis reported healthy. |
+| 2026-10-20 | Earlier staging backup and verifier attempt | Snapshot `344783dd` remains preserved. Its manifest contains a blank line and isolated restore verification failed; it is not the verified snapshot. |
+| 2026-10-20 | Manual staging backup and isolated restore verification | Snapshot `32f4f867` was created in `whatsapp-agent-staging`; backup succeeded and isolated verification passed with exit 0. |
+| 2026-10-20 | Mac daily automation and email alert setup | Both per-user LaunchAgents are registered for 02:00/03:00 IST. Resend test email delivery succeeded; all 12 isolated backup-agent tests passed. No overnight scheduled run or real production-failure alert has yet been confirmed. |
 | 2026-10-20 | Backup script hardening | `backup.sh` now stops Evolution before Evolution Redis and leaves Compose restart errors visible. `verify-restore.sh` avoids the Bash `mapfile` dependency and uses `--network none` for its disposable PostgreSQL container. Bash syntax and diff checks passed. |
 
 ## 19. Phase 1 — existing R2/Restic access (historical attempts)
@@ -419,8 +443,8 @@ report-only; preserve all Git changes and secrets.
 The checks below describe the initial Mac configuration inspections at
 2026-10-19 22:01 and 22:03 (+05:30). At those times, repository access was
 blocked because the expected files were absent. This historical blocker was
-subsequently superseded: the staging backup and isolated restore milestone in
-§21 reports successful access and verification for snapshot `344783dd`.
+subsequently superseded by staging access and backup/isolated restore
+verification for snapshot `32f4f867`, documented in §21.
 
 ### Findings
 
@@ -544,44 +568,80 @@ does not establish the continuing permissions or location of the local
 credentials; do not expose their contents. The client VPS remains out of
 scope.
 
-## 21. Staging backup and isolated restore milestone — 2026-10-20
+## 21. Staging backup and isolated restore milestones — 2026-10-20
 
-The following staging results were supplied as verified milestone evidence;
-they were not rerun during this documentation/validation task:
+### Earlier snapshot `344783dd`
 
-- Snapshot ID: `344783dd`.
-- The staging backup command exited with status 0.
-- Restic repository integrity check passed with no errors.
-- Restic reported 33.948 MiB processed and 10.332 MiB added.
-- The isolated restore verifier passed for the application, n8n, and
-  Evolution database dumps.
-- Representative application queries for conversations and leads passed;
-  the Evolution database query passed.
-- Persistent-volume archives were extracted and checked for non-empty
-  contents.
-- The disposable PostgreSQL container was created with `--network none`.
-- After backup, all six core Compose services were running. PostgreSQL,
-  backend, Evolution, and Redis reported healthy.
-- `ops/backup/backup.sh` now stops Evolution before Evolution Redis and
-  exposes Docker Compose restart errors instead of suppressing them.
-- `ops/backup/verify-restore.sh` runs its disposable PostgreSQL container
-  with `--network none` and no longer requires Bash `mapfile`.
-- `bash -n ops/backup/backup.sh`,
-  `bash -n ops/backup/verify-restore.sh`, and `git diff --check` passed.
+This snapshot remains preserved. Its manifest contains a blank line and its
+isolated restore verification failed. Do not modify or delete it.
 
-This verifies a staging backup snapshot and the specific database/archive
-checks performed by the isolated verifier. It does **not** prove a complete
-fresh-host disaster-recovery drill, service recovery from a clean host, R2
-lifecycle/indefinite retention settings, daily scheduling, stale-backup
-alerts, monthly report scheduling, or development-credential rotation.
-Restic snapshots must be retained indefinitely: never use `restic forget` or
-`restic prune`, and do not configure R2 object expiry or deletion. The
-90-day application-data report remains report-only and does not authorize
-live database cleanup. Do not deploy to the client VPS yet.
+### Verified snapshot `32f4f867`
 
-**Next exact action:** retain snapshot `344783dd` and the supporting run
-evidence, then plan a separately approved full fresh-host recovery drill and
-R2 lifecycle review. Before any client-VPS deployment, complete daily
-scheduling, stale-backup alerting, monthly report scheduling, and
-development-credential rotation checks. Keep all snapshot/object deletion
-disabled and the application retention process report-only.
+- The manual staging backup succeeded and created snapshot `32f4f867` in the
+  intended `whatsapp-agent-staging` R2 repository.
+- The isolated restore verifier passed for this snapshot with exit status 0.
+  Verification used disposable resources and did not modify production
+  databases, volumes, or services.
+- All 12 tests in `ops/backup/macos/test-backup-agent.sh` passed.
+- Both per-user Mac LaunchAgents are registered: backup at 02:00 IST and
+  status check at 03:00 IST. Registration does not establish a successful
+  scheduled run; no overnight run has yet been confirmed.
+- The Resend test email was delivered to the configured Gmail recipient, and
+  the local alert configuration has owner-only permissions. Failure/recovery
+  alert transitions passed isolated tests only, not an actual production
+  backup failure.
+- The Mac must be powered on and able to run the jobs. Sleep may delay
+  execution.
+
+This does **not** prove a complete fresh-host disaster-recovery drill, R2
+lifecycle/indefinite-retention settings, monthly report scheduling, client-VPS
+deployment, or measured RPO/RTO. Retain all Restic snapshots indefinitely:
+never use `restic forget`, `restic prune`, or any snapshot/object deletion or
+lifecycle operation. The 90-day application-data report remains report-only
+and does not authorize live database cleanup.
+
+## 22. Mac staging automation status — 2026-10-20
+
+The automation code is present in the working tree, and both per-user
+LaunchAgents are registered on this Mac. The repository plist files are
+templates; the registered jobs use local copies under
+`~/Library/LaunchAgents/`.
+
+- `ops/backup/macos/backup-agent.sh` runs the existing backup script only
+  after explicit staging/config/path/permission checks. It uses a stable
+  allowlisted PATH, enforces an atomic lock directory, suppresses child output,
+  rotates private logs, records last-run state, and updates the success marker
+  only after the backup script (including Restic integrity check) exits zero.
+- The same script provides a local marker-only check for failed/interrupted
+  runs and a configurable stale-success threshold (default 30 hours).
+- Two per-user LaunchAgent plists schedule backup at 02:00 and status check at
+  03:00 local Mac time. Their absolute paths target the current checkout/user
+  and require review if either changes. Both define an explicit PATH containing
+  `/opt/homebrew/bin` and macOS system directories; the runner prepends the
+  separately configured Docker executable directory only after validating it.
+- `test-backup-agent.sh` uses isolated temporary fixtures and a stub backup
+  script, including a fake failing `restic check`. It does not read live
+  configuration, invoke Docker, or contact Restic/R2.
+
+The staging configuration and Docker CLI path were subsequently configured
+and locally verified. The Resend test email was delivered successfully, and
+the local alert configuration has owner-only permissions. All 12 isolated
+backup-agent tests passed. Failure/recovery alert transitions were tested in
+isolation, not through a real production backup failure. No overnight
+scheduled backup has yet been confirmed. Launchd uses local machine time; the
+Mac must be powered on, sleep may delay a job until wake, and systemd
+`Persistent=true` is not available through this LaunchAgent design.
+The runner never removes a held lock automatically. A genuinely stale lock
+must be confirmed by checking runner/backup child processes and manually
+removing only the exact empty lock directory.
+
+Safe validation: `bash -n` on the automation and backup shell scripts,
+isolated temporary-directory tests, `plutil -lint` on both plist files, and
+`git diff --check`. The runner was invoked only by isolated tests with
+temporary configurations and stubs; no live-configured backup wrapper was
+invoked. No containers, databases, services, R2, LaunchAgents, or retention
+settings were touched.
+
+**Next operational verification:** confirm a successful overnight scheduled
+backup and continue monitoring status/alert delivery. Do not infer client-VPS
+deployment from the Mac staging setup.

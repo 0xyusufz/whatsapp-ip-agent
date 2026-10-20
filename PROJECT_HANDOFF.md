@@ -4,7 +4,7 @@
 **Last updated:** 2026-10-20
 **Repository:** `0xyusufz/whatsapp-ip-agent`
 **Current branch:** `main`
-**Current local HEAD:** `a7229eb8ad7037786dcdbc266c3af299ad036850` (`Update n8n notification tests and Docker configuration`)
+**Current local HEAD:** `180972dc5edcf78e74f0876bb2274356468ced0b` (`Document and harden staging backup verification`)
 **Upstream tracking:** Live remote tracking state and push status are UNKNOWN; do not infer them from local HEAD.
 
 > This document describes the current repository and working-tree state. It is not permission to commit, push, deploy, modify production, or alter the database.
@@ -55,14 +55,14 @@ The most important current product rule is:
 
 ## 2. Exact Git state
 
-Git state verified during the backup milestone documentation task:
+Git state at the start of the Mac backup automation implementation:
 
 ```text
 branch: main
-HEAD: a7229eb8ad7037786dcdbc266c3af299ad036850 (Update n8n notification tests and Docker configuration)
-working tree: backup.sh, verify-restore.sh, PROJECT_HANDOFF.md, and docs/backup-restore.md modified; docs/BACKUP_MASTER_PROJECT_STATUS.md and four pre-existing zero-byte backend files untracked
+HEAD: 180972dc5edcf78e74f0876bb2274356468ced0 (Document and harden staging backup verification)
+working tree: four pre-existing untracked zero-byte files under backend/; no tracked modifications
 staged changes: none
-upstream tracking: remote freshness/push status not checked during this task
+upstream tracking: user-reported pushed/up-to-date at task start; no Git remote action authorized
 ```
 
 AUD-012 is committed at `7bd049e5c1fe0e5faf78beff81e7c226013f7953`;
@@ -70,7 +70,8 @@ AUD-013 is committed at `efc753713cc353b8ee6005681700a13217bb14b0`.
 Simulator-removal and Lead-detail Quick Actions changes described in older
 handoff snapshots are not present in the current tracked diff at this HEAD.
 The four untracked backend paths listed in §23 are pre-existing zero-byte
-files and are not part of the backup milestone.
+files and are not part of the backup milestone. During the current Mac
+automation task, do not open, read, modify, stage, or delete them.
 
 ## 3. Recent committed history
 
@@ -825,20 +826,29 @@ Implemented in the repository:
 - a read-only application data-retention report with a strict 90-day UTC
   cutoff; it does not perform cleanup.
 
-Completed staging evidence for snapshot `344783dd`:
+Completed staging evidence:
 
-- Backup command exited with status 0; Restic repository integrity check
-  passed without errors, with 33.948 MiB processed and 10.332 MiB added.
-- Isolated verifier passed for application, n8n, and Evolution database dumps;
-  representative conversations/Leads queries and the Evolution database query
-  passed; persistent-volume archives were extracted and checked non-empty.
-- The verifier's disposable PostgreSQL container used `--network none`.
-- After backup, all six core Compose services were running; PostgreSQL,
-  backend, Evolution, and Redis reported healthy.
-- `ops/backup/backup.sh` now stops Evolution before Evolution Redis and shows
-  Compose restart errors. `verify-restore.sh` uses `--network none` and no
-  longer depends on Bash `mapfile`.
-- Bash syntax checks for both scripts and `git diff --check` passed.
+- Manual staging backup on 2026-10-20 created snapshot `32f4f867` in the
+  intended `whatsapp-agent-staging` R2 repository. The backup runner recorded
+  success, and a read-only snapshot listing confirmed the new snapshot.
+- Isolated verification of `32f4f867` passed with exit status 0. Its
+  disposable PostgreSQL container used `--network none`; production databases,
+  volumes, and services were not modified by verification.
+- The earlier snapshot `344783dd` remains preserved. Its manifest contains a
+  blank line and its isolated restore verification failed; do not modify that
+  snapshot.
+- All 12 tests in `ops/backup/macos/test-backup-agent.sh` passed, including
+  isolated failure/recovery alert transition tests.
+- Both per-user macOS LaunchAgents are registered on this Mac: backup at
+  02:00 IST and status check at 03:00 IST. The repository plist templates are
+  source copies; the registered jobs use local copies in `~/Library/LaunchAgents/`.
+- A Resend test email was delivered to the configured Gmail recipient. The
+  local alert configuration has owner-only permissions. Failure/recovery
+  transitions were tested in isolation, not through a real production backup
+  failure.
+- A post-run read-only Compose status check showed PostgreSQL, Evolution, and
+  Evolution Redis running and healthy, and Caddy running. This is point-in-time
+  evidence, not ongoing health monitoring.
 
 This is a successful staging backup and limited isolated verifier run, **not**
 a complete fresh-host disaster-recovery drill.
@@ -849,7 +859,9 @@ Pending operational work:
 - review of actual R2 retention/lifecycle settings; preserve snapshots
   indefinitely and never run `restic forget` or `restic prune`, or configure
   R2 object expiry/deletion;
-- daily backup scheduling and stale-backup alerts;
+- confirmation that an overnight scheduled backup has completed successfully;
+- monitor the registered Mac jobs and alert delivery; the Mac must be powered
+  on and able to run the jobs, and sleep may delay execution;
 - monthly report scheduling; the 90-day application-data report remains
   report-only and does not authorize live database cleanup;
 - development-credential rotation;
@@ -858,10 +870,11 @@ Pending operational work:
 - RPO/RTO measurement and final handover.
 
 AUD-010 remains **OPEN and operationally DEFERRED** for the client VPS.
-Staging snapshot `344783dd` and its limited isolated verification are recorded
-above and in `docs/BACKUP_MASTER_PROJECT_STATUS.md`; they do not establish a
-complete fresh-host recovery, client-VPS state, active schedule/alerts, R2
-lifecycle behavior, or measured RPO/RTO. The approximately 24-hour-plus-
+Staging snapshot `32f4f867` and its isolated verification, as well as the
+earlier `344783dd` manifest failure, are recorded above and in
+`docs/BACKUP_MASTER_PROJECT_STATUS.md`. These do not establish a complete
+fresh-host recovery, client-VPS state, a successful overnight scheduled run,
+R2 lifecycle behavior, or measured RPO/RTO. The approximately 24-hour-plus-
 duration RPO and four-hour initial RTO in `docs/backup-restore.md` are targets
 only. A manual retention candidate-counting command is report-only and rejects
 `--apply`; live database cleanup is not authorized. The report's strict
@@ -966,7 +979,7 @@ Never deploy unreviewed or uncommitted source. Deploy only the exact reviewed co
 
 ## 23. Bottom line
 
-The local branch was `main` at `a7229eb8ad7037786dcdbc266c3af299ad036850` (`Update n8n notification tests and Docker configuration`) at the start of the backup milestone documentation task. At that point the only tracked changes were `ops/backup/backup.sh` and `ops/backup/verify-restore.sh`; the master backup status document and four pre-existing zero-byte files under `backend/` were untracked, with no staged changes. The staging backup/limited restore-verification result for snapshot `344783dd` is documented in §18 and below. No client VPS deployment or full fresh-host disaster-recovery drill is claimed. Remote freshness has not yet been checked for the proposed push.
+The local branch was `main` at `a7229eb8ad7037786dcdbc266c3af299ad036850` (`Update n8n notification tests and Docker configuration`) at the start of the earlier backup milestone documentation task. At that point the only tracked changes were `ops/backup/backup.sh` and `ops/backup/verify-restore.sh`; the master backup status document and four pre-existing zero-byte files under `backend/` were untracked, with no staged changes. The current verified manual staging backup and isolated restore result is snapshot `32f4f867`; the earlier `344783dd` manifest failure is recorded below. No client VPS deployment or full fresh-host disaster-recovery drill is claimed.
 
 The tracker records AUD-001 through AUD-009 as VERIFIED, AUD-011 as FIXED in commit `9db0089`, and AUD-012 as VERIFIED. AUD-007’s committed automated simulator regression verifies two completed enquiry Leads on one Conversation and CRM retrieval; it is not live WhatsApp evidence. AUD-008 BEST-EFFORT is documented and committed. AUD-010 remains OPEN and deferred because access to the actual production VPS is unavailable and the previously inspected machine was not confirmed as production. The production deployment path, successful production backups/restores, active backup schedule/pruning, and measured RPO/RTO remain UNKNOWN; the daily backup schedule and approximately 24-hour-plus-duration RPO and four-hour initial RTO are targets only. The retention report and manual candidate-counting command are report-only; the command rejects `--apply`, and monthly deletion is not scheduled. The report uses a strict 90-day UTC cutoff for review candidates; deletion criteria and recovery safeguards remain unresolved.
 
@@ -976,27 +989,76 @@ AUD-013 implements timezone-explicit Asia/Kolkata follow-up scheduling, picker d
 
 AUD-014 — WhatsApp phone normalization review — is OPEN. Its scope remains international-format numbers, country-code handling, malformed numbers, and simulator Leads with blank mobile (`PROJECT_AUDIT_TRACKER.md:204–211`). The simulator endpoint is removed from the current working tree, but historical simulator-channel records were preserved and not inspected; any blank-mobile question now concerns possible historical Leads. The audit is not complete. No provenance implementation is present, and the user has rejected provenance, `libphonenumber-js`, schema fields/migrations, and provenance-based Quick Actions gating.
 
+For backup operations, the manual staging backup created snapshot `32f4f867`
+in `whatsapp-agent-staging`, and isolated restore verification passed. Both
+per-user Mac LaunchAgents are registered for 02:00 and 03:00 IST; a successful
+overnight scheduled run is not yet confirmed. Resend test delivery succeeded
+and local alert configuration is owner-only; failure/recovery transitions
+were tested in isolation, not through a real production backup failure. The
+Mac must be powered on to run the jobs, and sleep may delay execution.
+
 ## 24. Change log
 
-### 2026-10-20 — Staging backup and isolated restore verification
+### 2026-10-20 — Mac staging automation implementation (historical snapshot)
 
-- Recorded staging snapshot `344783dd`: backup exited 0; Restic integrity
-  check passed without errors; 33.948 MiB processed and 10.332 MiB added.
-- The isolated verifier passed for application, n8n, and Evolution database
-  dumps, representative application and Evolution queries, and extraction/
-  non-empty checks for persistent-volume archives. Its disposable PostgreSQL
-  container used `--network none`.
-- Recorded post-backup status: all six core Compose services were running;
-  PostgreSQL, backend, Evolution, and Redis reported healthy.
+This entry records the implementation state at that time, not the current
+operational state. Its unresolved-configuration, unconfigured-email, and
+no-live-wrapper-run statements were later superseded by the staging setup,
+successful manual backup, registered LaunchAgents, and Resend test.
+
+- Added an uninstalled per-user launchd backup runner/status checker, an
+  isolated shell test suite, and separate 02:00 backup / 03:00 status-check
+  plist templates. The runner uses explicit configuration, private bounded
+  logs/state, overlap protection, generic failure/stale detection, and updates
+  last success only when the underlying backup script exits successfully.
+- Documented Mac configuration prerequisites, local-time/sleep behavior,
+  future separately authorized installation, and the fact that no safe email
+  mechanism is configured.
+- Added explicit Homebrew/system PATHs to both uninstalled plist templates.
+  The Docker executable path remains unknown and must be explicitly configured
+  and validated; the runner adds its directory only after that check. Static
+  inspection confirms `backup.sh` uses `set -Eeuo pipefail` and runs
+  `restic check` directly, so a failed check propagates through its cleanup
+  trap. Isolated tests now simulate that failure with a stub command.
+- Documented process-based stale-lock verification and exact empty-directory
+  recovery; no lock is automatically removed.
+- Required config references and the Docker CLI executable path remain
+  unresolved; the runner fails closed until configured. No backup/wrapper,
+  Docker/Compose, database, R2, LaunchAgent, or retention operation was run.
+- Validation: shell syntax checks and temporary-fixture/stub tests passed;
+  `plutil -lint` passed for both plists; `git diff --check` passed. The runner
+  was invoked only against temporary test configs and stubs; no live-configured
+  backup wrapper was run.
+- No files were staged, committed, or pushed. Four pre-existing untracked
+  zero-byte backend paths remain untouched.
+
+### 2026-10-20 — Earlier staging backup and verifier attempt
+
+- Snapshot `344783dd` remains preserved. Its manifest contains a blank line
+  and its isolated restore verification failed; do not modify the snapshot.
 - Hardened backup service ordering (Evolution stops before Redis) and made
   Compose restart errors visible. The verifier no longer needs Bash `mapfile`
   and isolates its disposable PostgreSQL container from networking.
-- Bash syntax checks and `git diff --check` passed. This is not a complete
-  fresh-host disaster-recovery drill. Snapshots remain indefinitely retained;
-  no `forget`, `prune`, R2 expiry/deletion, live retention cleanup, or client
-  VPS deployment is authorized. Daily scheduling, stale-backup alerts,
-  monthly report scheduling, R2 retention verification, and
-  development-credential rotation remain pending.
+- This was not a complete fresh-host disaster-recovery drill.
+
+### 2026-10-20 — Staging automation and verified snapshot update
+
+- Manual staging backup succeeded and created snapshot `32f4f867` in the
+  intended `whatsapp-agent-staging` R2 repository. Its isolated restore
+  verification passed.
+- All 12 tests in `ops/backup/macos/test-backup-agent.sh` passed.
+- Both per-user macOS LaunchAgents are registered: backup at 02:00 IST and
+  status check at 03:00 IST. The repository plist templates are distinct from
+  the registered copies in `~/Library/LaunchAgents/`.
+- Resend test email delivery succeeded to the configured Gmail address, and
+  local alert configuration has owner-only permissions. Failure/recovery
+  alert behavior was tested in isolation, not through a real production
+  backup failure.
+- No overnight scheduled backup has yet been confirmed. The Mac must be
+  powered on and able to run the jobs; sleep may delay execution.
+- Preserve snapshots indefinitely; never run `forget`, `prune`, or any
+  snapshot/object deletion or lifecycle operation. No client-VPS deployment
+  or full fresh-host disaster-recovery drill is claimed.
 
 ### 2026-10-19 — Backup and monthly cleanup requirements reconciliation
 

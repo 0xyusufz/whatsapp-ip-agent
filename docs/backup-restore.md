@@ -11,10 +11,12 @@ stored in the Restic repository.
 The backup job covers:
 
 - The application PostgreSQL database (`whatsapp_agent` by default).
-- The n8n PostgreSQL database (`n8n`).
+- The n8n PostgreSQL database (`n8n`) and `n8n_data` volume when
+  `BACKUP_N8N_ENABLED=true`.
 - The Evolution PostgreSQL database and Redis volume when
   `WHATSAPP_PROVIDER=evolution` is set in `production.env`.
-- The `n8n_data`, Caddy data, and Caddy config Docker volumes.
+- The Caddy data and Caddy config Docker volumes; `n8n_data` when explicitly
+  enabled.
 - A non-secret manifest containing the UTC timestamp and Git revision.
 
 The Caddyfile and Compose files are recovered from GitHub. Runtime environment
@@ -37,6 +39,15 @@ database, n8n, Meta/Evolution, and other deployment values.
 `backup.env` is based on `ops/backup/backup.env.example` and contains the
 Restic/R2 settings and host/Compose paths. It must not be passed to application
 containers.
+
+`BACKUP_N8N_ENABLED` is required and accepts only the exact values `true` or
+`false`. Set `true` when n8n belongs to the deployment and backup scope. The
+backup then requires the n8n Compose service/container to be configured and
+running, the n8n database to be connectable, and the configured n8n volume to
+exist. Any missing resource fails the backup before service quiescing. Set
+`false` only for an intentional n8n exclusion; the manifest records that
+exclusion. A missing or invalid setting fails closed and never implies
+exclusion.
 
 `restic-password` contains the Restic repository password. Keep a separate
 copy in the recovery escrow. Do not put it in `backup.sh`.
@@ -82,9 +93,12 @@ sudo /opt/whatsapp-ip-agent/ops/backup/backup.sh
 ```
 
 The script creates custom-format PostgreSQL dumps and a globals/roles dump
-through the running PostgreSQL container. It then stops n8n and Caddy, and also
-Evolution followed by Redis when `WHATSAPP_PROVIDER=evolution`, before
-archiving their volumes. The services are restarted immediately after
+through the running PostgreSQL container. When n8n is enabled, it validates
+the service, database, and volume, then stops n8n and Caddy, and also Evolution
+followed by Redis when `WHATSAPP_PROVIDER=evolution`, before archiving their
+volumes. When n8n is explicitly disabled, it skips the n8n dump and volume
+archive and records the intentional exclusion in the manifest. The services
+are restarted immediately after
 archiving, including when archiving fails. Docker Compose restart errors are
 shown rather than suppressed.
 Restic uploads an encrypted snapshot and verifies repository integrity. The
@@ -99,13 +113,14 @@ logs.
 
 ## Retention and target objectives
 
-The intended production schedule is once daily at 02:00 UTC, using the
+The intended client-VPS schedule is once daily at 02:00 UTC, using the
 host-installable templates in `ops/backup/systemd/`. They are not installed or
 enabled on a VPS by this repository. The timer is persistent, so a missed run
 may be started after the host comes back online. The service writes output to
-the systemd journal; an external failure notification channel is not yet
-configured and must be selected during rollout. This daily backup schedule is
-independent of the proposed monthly application-data cleanup.
+the systemd journal; a failure notification channel for the client VPS must
+be selected during rollout. This Linux target is separate from the registered
+Mac staging LaunchAgents and is independent of the proposed monthly
+application-data cleanup.
 
 - Target schedule: one backup per day.
 - Target RPO: approximately 24 hours plus backup duration and any delay in
@@ -184,6 +199,11 @@ Evolution when the snapshot manifest records `WHATSAPP_PROVIDER=evolution`.
 Use this only against a fresh/disposable target or after deliberately stopping
 dependent services; the command mutates PostgreSQL.
 
+The restore and verification scripts use the backup manifest to distinguish
+snapshots that include n8n from those where `BACKUP_N8N_ENABLED=false`
+explicitly excluded it. The verified staging snapshot `32f4f867` excludes
+n8n and passed the isolated restore verifier.
+
 For a full VPS recovery:
 
 1. Install Docker, Compose, Restic, PostgreSQL client tools, and the
@@ -219,20 +239,27 @@ sudo env VERIFY_SNAPSHOT=<snapshot-id> \
 
 ### Staging verification milestone — 2026-10-20
 
-Staging snapshot `344783dd` completed with backup exit status 0. The Restic
-repository integrity check passed with no errors; Restic reported 33.948 MiB
-processed and 10.332 MiB added. The isolated verifier passed for application,
-n8n, and Evolution database dumps; representative conversation and Lead
-queries passed, as did an Evolution database query. Persistent-volume archives
-were extracted and confirmed non-empty. The disposable PostgreSQL container
-used `--network none`. After the backup, all six core Compose services were
-running; PostgreSQL, backend, Evolution, and Redis reported healthy.
+The manual staging backup succeeded and created snapshot `32f4f867` in the
+intended `whatsapp-agent-staging` R2 repository. The isolated verifier passed
+for this snapshot with exit status 0; its disposable PostgreSQL container used
+`--network none`, and production databases, volumes, and services were not
+modified. The earlier snapshot `344783dd` remains preserved; its manifest
+contains a blank line and its isolated verification failed. Do not modify that
+snapshot.
 
-These results verify this staging snapshot and the verifier's specific database
-and archive checks. They do **not** establish a complete fresh-host
-disaster-recovery drill, ongoing service health, daily scheduling, alerting,
-monthly report scheduling, development-credential rotation, or R2 object
-retention/lifecycle settings.
+All 12 tests in `ops/backup/macos/test-backup-agent.sh` passed. Both per-user
+macOS LaunchAgents are registered on this Mac: backup at 02:00 IST and status
+check at 03:00 IST. These registered jobs are local copies; the repository
+plist files below are templates. A Resend test email was delivered to the
+configured Gmail address, and the local alert configuration has owner-only
+permissions. Failure/recovery alert behavior passed isolated tests, not a
+real production backup failure test.
+
+An overnight scheduled backup has not yet been confirmed. The Mac must be
+powered on and able to run the jobs; sleep may delay execution. These results
+do **not** establish a complete fresh-host disaster-recovery drill, ongoing
+service health, monthly report scheduling, development-credential rotation,
+or R2 object retention/lifecycle settings.
 
 This is not a full service-level restore drill. A complete fresh-host drill must
 restore into disposable PostgreSQL/Docker volumes and verify:
@@ -270,3 +297,167 @@ To rotate a compromised R2 credential:
 
 No application code or Docker image change is required. Restic repository
 password rotation is a separate, deliberate operation.
+
+## Mac staging automation
+
+`ops/backup/macos/backup-agent.sh` provides a per-user macOS runner and status
+check. The LaunchAgent templates in `ops/backup/macos/` schedule the backup for **02:00
+local Mac time** and the stale/failure check for 03:00 local time. launchd
+uses the Mac's current local timezone; this Mac is configured for
+Asia/Kolkata (IST, UTC+05:30). A sleeping Mac may defer a calendar job until wake. A powered
+off Mac can miss it; macOS launchd does not provide the Linux systemd
+`Persistent=true` behavior configured by the VPS timer.
+Both plists set an explicit PATH containing the verified Homebrew location
+`/opt/homebrew/bin` and macOS system directories `/usr/bin`, `/bin`,
+`/usr/sbin`, and `/sbin`.
+
+These repository files are templates, distinct from the per-user plist copies
+already registered on this Mac under `~/Library/LaunchAgents/`. They contain
+this checkout's current absolute project and home paths. Review and adjust
+those paths if the checkout or user account changes. A registered schedule
+does not prove a scheduled run has succeeded.
+
+### Required local configuration
+
+The runner requires the protected staging file
+`~/.config/whatsapp-ip-agent/backup-staging.env`. It must set explicit,
+absolute paths for `BACKUP_ENV_FILE` (the protected Restic/R2 configuration),
+`PRODUCTION_ENV_FILE` (also owner-only), and `COMPOSE_PROJECT_DIR`; identify
+`COMPOSE_FILE` and `COMPOSE_PROJECT_NAME`; and explicitly set the
+application/n8n/Evolution database names and the relevant `BACKUP_*_VOLUME`
+names. Set `BACKUP_N8N_ENABLED=false` for this staging deployment, which
+intentionally does not use n8n; deployments that include n8n must set it to
+`true`. It requires a readable `RESTIC_PASSWORD_FILE` with owner-only
+permissions and non-empty Restic/R2 configuration. No repository URL,
+password path, project path, Docker executable path, or volume name is inferred
+by the wrapper.
+
+The protected Restic/R2 config must be an assignment-only shell file, owned by
+the current Mac user and inaccessible to group/other users. The staging file
+overrides its staging paths after loading the shared Restic/R2 settings. The
+staging, Restic/R2, production environment, and password files are checked
+without printing their values.
+`BACKUP_DOCKER_BIN` must explicitly name the already-installed executable
+Docker CLI; the wrapper does not search for or install Docker. The Docker path
+is verified locally as
+`/Applications/Docker.app/Contents/Resources/bin/docker`. Before a backup, the
+runner requires that configured path to be absolute and executable, then
+prepends its directory to PATH. If it is missing or invalid, the runner fails
+closed before invoking the backup script. `BACKUP_RESTIC_BIN` may specify a
+Restic executable; otherwise it uses the documented
+`/opt/homebrew/bin/restic` path. The runner confirms both executables exist
+but does not run them during a status check.
+
+The checkout's Compose file declares project `whatsapp-ip-agent-prod` and
+volumes `n8n_data`, `caddy_data`, `caddy_config`, and `evolution_redis_data`.
+The wrapper requires the project name and configured volume names explicitly;
+it does not query Docker to verify runtime resources. For the observed staging
+configuration, the referenced environment files and Docker CLI path have been
+configured and their local paths verified. The runner still fails closed if a
+required path or executable later becomes unavailable.
+
+### State, logs, and detection
+
+State is stored under
+`~/Library/Application Support/WhatsApp IP Agent Backup/state/`; logs are in
+`~/Library/Logs/WhatsApp IP Agent Backup/`. The runner creates these final
+directories with mode `0700` and requires current-user ownership. State files
+are written atomically with owner-only permissions. `last-success.epoch` is
+updated only after `backup.sh` returns success; that script's success includes
+the Restic integrity check. A failed backup preserves the prior success
+timestamp and records a non-secret failed status. A lock directory prevents
+overlapping backup runs; if the process is interrupted and leaves a stale
+lock, the runner does not try to clear it. Backup and status operations share
+the same atomic lock. If it is held, the second operation exits nonzero
+without changing the lock or rotating logs.
+
+To recover a suspected stale lock, first inspect the exact state directory and
+lock path without changing it. Check the process list for the runner's `run`
+invocation and its backup child process; allow for active Docker/Compose and
+Restic children as well. Recheck after a reasonable interval. Do not infer
+staleness from lock age or a `running` marker alone. Only after confirming no
+matching process remains, use `rmdir` on that exact, empty `backup.lock`
+directory. Never use recursive deletion, and stop if ownership or active
+process state is ambiguous.
+
+The log is capped at 1 MiB per file with five rotated generations (maximum
+approximately 6 MiB). It records UTC timestamps and generic outcomes only.
+Backup child stdout/stderr is suppressed so database output, environment
+values, command diagnostics, and sensitive command lines are not persisted.
+This intentionally limits failure detail to the exit status; investigate
+failures only through a separately approved, safe diagnostic procedure.
+
+The 03:00 status job exits nonzero and records a generic result if the last run
+failed/interrupted, the marker is absent/invalid, or the last success is older
+than `BACKUP_STALE_AFTER_HOURS` (default 30 hours). It also exits nonzero if
+the shared agent lock is already held; that busy condition is written only to
+stderr, not the persistent log. Override the threshold using
+`--stale-after-hours N` for the status command. For a separately approved
+local state check, run:
+
+```bash
+bash ops/backup/macos/backup-agent.sh check --stale-after-hours 30
+```
+
+The status check sends a failure or stale-backup email to
+`yusuffatah16@gmail.com` through the Resend HTTPS API. It sends the first email
+for a continuing incident, suppresses daily duplicates, and sends one recovery
+email after a subsequent successful check. The check runs at 03:00, so a
+failure from the 02:00 backup is normally reported by the next check. A
+delivery failure is logged generically, leaves the incident unacknowledged,
+and is retried by a later check. The email contains only a generic status,
+UTC timestamp, and fixed failure reason; it never includes environment values
+or command output.
+
+The local alert configuration is provisioned outside the repository at
+`~/.config/whatsapp-ip-agent/backup-alert.env`. Keep the parent directory
+owner-only (`0700`) and the file owner-only (`0600`), owned by the current
+user. The assignment-only shell file uses:
+
+```text
+BACKUP_ALERT_API_KEY=<Resend send-only API key>
+BACKUP_ALERT_FROM=<address verified with Resend>
+```
+
+Provision the key locally; never put it in a plist, command argument, Git,
+log, or chat. The recipient is fixed to the approved address above. The sender
+requires HTTPS to `api.resend.com`; it passes the API key through curl's
+standard input configuration, suppresses response details, and records only
+generic delivery status. `ops/backup/macos/backup-alert.env.example` contains
+names and placeholders only.
+
+To independently test delivery without running a backup or restore, use the
+manual `test-alert` operation after the local configuration is provisioned:
+
+```bash
+bash ops/backup/macos/backup-agent.sh test-alert
+```
+
+This sends one clearly labeled test email and does not change alert incident
+state. A test email has been delivered successfully. The isolated test suite
+stubs curl and does not contact Resend. Failure/recovery transitions have
+been tested in isolation only, not by inducing a real production failure.
+
+The checker cannot email about failures that prevent it from executing or
+obtaining its lock; a lock collision returns nonzero to launchd and is not
+persisted as an alert. A powered-off Mac, unavailable network/API, invalid
+sender configuration, or provider outage can also delay delivery. launchd
+does not itself email on nonzero exit, so an independent monitor is still
+needed to alert on a Mac that is offline or on a permanently broken checker.
+
+### Safe code validation and future installation
+
+The isolated test suite uses temporary directories and a stub `backup.sh`; it
+does not source live configuration, run the real backup, execute Docker, or
+contact Restic/R2. A separate fake `restic check` command returns a failing
+status to verify the wrapper preserves failure state and exit status:
+
+```bash
+bash ops/backup/macos/test-backup-agent.sh
+```
+
+The two per-user LaunchAgents are already registered on this Mac. Registration
+does not mean a scheduled run has succeeded: confirm a successful overnight
+backup separately. Do not manually trigger either job as a test; loading,
+unloading, and triggering are operational actions and must follow a separately
+approved operations task.
