@@ -1,5 +1,6 @@
 import prisma from '../db/prisma';
 import { createActivity } from './adminActivityService';
+import { lockLeadRetentionGroup } from '../db/repositories/retentionLockRepository';
 
 export const MAX_NOTE_LENGTH = 5000;
 
@@ -22,8 +23,7 @@ export class AdminNoteService {
 
   async create(leadId: string, content: string) {
     return prisma.$transaction(async (tx) => {
-      const lead = await tx.lead.findUnique({ where: { id: leadId }, select: { id: true } });
-      if (!lead) return null;
+      if (!await lockLeadRetentionGroup(tx, leadId)) return null;
       const note = await tx.internalNote.create({ data: { leadId, content }, select: noteSelect });
       await createActivity(tx, leadId, 'NOTE_ADDED', 'Internal note added');
       return note;
@@ -34,8 +34,11 @@ export class AdminNoteService {
     return prisma.$transaction(async (tx) => {
       const note = await tx.internalNote.findUnique({ where: { id }, select: { leadId: true } });
       if (!note) return null;
+      if (!await lockLeadRetentionGroup(tx, note.leadId)) return null;
+      const current = await tx.internalNote.findUnique({ where: { id }, select: { leadId: true } });
+      if (!current) return null;
       const updated = await tx.internalNote.update({ where: { id }, data: { content }, select: noteSelect });
-      await createActivity(tx, note.leadId, 'NOTE_EDITED', 'Internal note edited');
+      await createActivity(tx, current.leadId, 'NOTE_EDITED', 'Internal note edited');
       return updated;
     });
   }
@@ -44,8 +47,11 @@ export class AdminNoteService {
     return prisma.$transaction(async (tx) => {
       const note = await tx.internalNote.findUnique({ where: { id }, select: { leadId: true } });
       if (!note) return null;
+      if (!await lockLeadRetentionGroup(tx, note.leadId)) return null;
+      const current = await tx.internalNote.findUnique({ where: { id }, select: { leadId: true } });
+      if (!current) return null;
       await tx.internalNote.delete({ where: { id } });
-      await createActivity(tx, note.leadId, 'NOTE_DELETED', 'Internal note deleted');
+      await createActivity(tx, current.leadId, 'NOTE_DELETED', 'Internal note deleted');
       return { id };
     });
   }

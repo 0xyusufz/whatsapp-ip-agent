@@ -35,7 +35,7 @@ n8n from that staging backup and does not authorize changing or operating n8n.
 | Recover the snapshot into disposable resources | **VERIFIED — LIMITED SCOPE** | The isolated verifier passed for snapshot `32f4f867`, which excludes n8n; this is not a complete fresh-host disaster-recovery drill. |
 | Automate failure and stale-backup alerts | **CONFIGURED — ISOLATED BEHAVIOR TESTED** | Resend test email delivery succeeded and local alert config has owner-only permissions. Failure/deduplication/recovery behavior passed isolated tests; no real production backup failure was used to test alerts. |
 | Maintain a strict 90-day UTC retention report | **IMPLEMENTED** | Shared policy subtracts exactly 90 × 24 hours from report generation time; all candidate predicates use strict `< cutoff`. Boundary and UTC-offset tests exist. |
-| Delete only approved eligible application records automatically | **BLOCKED** | Cleanup remains report-only and the CLI rejects `--apply`. No deletion categories/recovery safeguards have been approved and backup/restore gates remain unmet. Preserve this block until explicit policy approval and safe isolated validation. |
+| Delete only approved eligible application records automatically | **BLOCKED** | No complete Lead-group or destructive deletion policy is approved. Cleanup remains dry-run only, the CLI rejects `--apply`, dependent-record analysis and isolated database tests are pending, and backup/restore readiness is insufficient. Preserve this block pending all safeguards and explicit activation approval. |
 | Deploy the verified setup to the client's VPS | **NOT STARTED** | Host identity/access, VPS configuration, and live operation evidence are not established. Deploy only after local acceptance and separate authorization. |
 
 Completion requires real backup evidence, snapshot metadata/content validation,
@@ -124,15 +124,18 @@ exactly 90 × 24 hours; eligibility is strictly older than the cutoff.
 candidates, and exclusions. Current candidate categories:
 
 - Admin sessions older by `createdAt` that are revoked or expired.
-- Completed conversations older by `updatedAt` with no linked Leads.
+- Conversations, including incomplete ones, older by `updatedAt` with no linked
+Leads may be counted for review; this is the only confirmed candidate-scope
+decision and does not approve deletion.
 - Outbound messages older by `updatedAt`, status `sent` or `failed`, and no
   stored ambiguous-delivery marker.
 
 Candidate counts are advisory and do not authorize deletion. Leads,
 FollowUps, InternalNotes, Activities, all `ProcessedWhatsappMessage` inbound
-deduplication records, incomplete conversations, conversations with Leads,
+deduplication records, recent conversations, conversations with Leads,
 pending/retryable/sending outbound work, and marked ambiguous outcomes are
-excluded from deletion candidacy.
+excluded from deletion candidacy. Old incomplete Conversations without Leads
+are candidates for review using `updatedAt < cutoff`; deletion remains disabled.
 
 The legacy-named `applicationDataRetentionCleanup.ts` only counts candidates
 and returns zero deleted counts. The supported CLI rejects all arguments,
@@ -299,10 +302,11 @@ Current policy calculation is exactly 90 × 24 hours before the report's UTC
 generation instant. Candidate comparisons are strict `< cutoff`; exactly-at
 cutoff records are not older than 90 days.
 
-Monthly review is intended for the last calendar day and is independent of
-daily backup. No schedule is installed. The report-only service counts
-candidates; the CLI rejects `--apply`; deletion is unavailable through the
-supported command.
+Proposed design target only (not approved): the 1st of each month at 04:00 in
+`Asia/Kolkata`, initially on Mac staging, independent of daily backup. No
+retention schedule is approved, installed, or active. The report-only service
+counts candidates; the CLI rejects `--apply`; destructive cleanup remains
+disabled.
 
 Do not implement or enable automatic deletion until:
 
@@ -313,22 +317,25 @@ Do not implement or enable automatic deletion until:
 - Synthetic isolated-database tests verify eligible deletion and preservation
   of recent/protected records.
 - Failure handling, idempotence, reporting, and alerting are reviewed.
+- The Mac staging host timezone and scheduler behavior are verified.
 
 ## 13. Database table/category retention policy
 
 | Category | Current report behavior | Destructive policy |
 |---|---|---|
 | `AdminSession` | Counts only records older than cutoff that are revoked or expired. | Not approved; no deletion. |
-| `Conversation` | Counts only completed records older by `updatedAt` with no linked Leads. | Not approved; continuity and references require review. |
-| `Lead` | Counted as excluded; never a report candidate. | Preserve unless a separate explicit policy is approved. |
+| `Conversation` | Conversations, including incomplete ones, older by `updatedAt` with no linked Leads may be counted for review. | This limited review-candidacy rule does not approve deletion; dependent-record analysis, isolated database tests, backup/restore readiness, and explicit activation approval are required. |
+| `Lead` | Existing count-only report excludes Leads; a dry-run group preview exists but is not an approved retention policy. | No Lead-group or CRM deletion policy is approved. |
 | `FollowUp`, `InternalNote`, `Activity` | Counted as excluded. | No deletion approval. These are CRM history. |
 | `ProcessedWhatsappMessage` | Counted as excluded; inbound dedup/idempotency state. | Preserve until safe idempotency horizon is explicitly established. |
 | `WhatsappOutboundMessage` | Counts old `sent`/`failed` rows except rows containing the ambiguous-delivery marker. | Not approved; retry, reconciliation, and reference behavior require review. |
-| Incomplete conversations and active/retryable/sending work | Excluded by candidate rules/statuses. | Preserve; do not purge under current policy. |
+| Incomplete conversations | Old conversations with no Leads are candidates for review using `updatedAt < cutoff`; recent or Lead-linked conversations are excluded. | Destructive cleanup remains disabled pending recovery checks and explicit approval. |
+| Active/retryable/sending WhatsApp work | Excluded by candidate rules/statuses. | Preserve; do not purge under current policy. |
 
-The report's candidate status is not authorization to delete. No category is
-currently approved for destructive cleanup, and the report does not define a
-complete policy for every model's timestamp or relational retention behavior.
+The report's candidate status is not authorization to delete. No complete
+Lead-group or destructive deletion policy is approved for implementation.
+Other candidate categories remain report behavior only and are not deletion
+approval.
 
 ## 14. Scheduler and alerting design
 
@@ -346,7 +353,7 @@ complete policy for every model's timestamp or relational retention behavior.
   was delivered to the configured Gmail address, and the local alert
   configuration has owner-only permissions. Failure/recovery transitions
   passed isolated tests, but no real production failure was induced.
-- **Monthly retention:** no scheduler exists and report-only mode remains.
+- **Monthly retention:** proposed design target only is the 1st at 04:00 `Asia/Kolkata`; it is not approved, and no scheduler exists or is active. Destructive execution remains disabled.
 
 ## 15. Testing and validation evidence
 

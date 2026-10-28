@@ -28,6 +28,7 @@ function databaseFixture(
         cursor?: Record<string, string>;
         take?: number;
         where?: {
+          leads?: { some?: Record<string, never> };
           inboundMessageId?: { in?: string[] };
           OR?: Array<{
             status?: { in?: string[] } | string;
@@ -36,6 +37,7 @@ function databaseFixture(
         };
       }) => {
         pageCalls[model] = (pageCalls[model] ?? 0) + 1;
+        if (model === 'conversation' && args.where?.leads?.some) return [];
         const cursorField = model === 'processedWhatsappMessage' ? 'messageId' : 'id';
         const cursor = args.cursor?.[cursorField];
         let matchedRows = modelRows;
@@ -63,7 +65,15 @@ function databaseFixture(
         const pageCursor = cursor
           ? matchedRows.findIndex(row => (row as Record<string, unknown>)[cursorField] === cursor) + 1
           : 0;
-        return matchedRows.slice(pageCursor, pageCursor + (args.take ?? matchedRows.length));
+        const page = matchedRows.slice(pageCursor, pageCursor + (args.take ?? matchedRows.length));
+        return model === 'conversation'
+          ? page.map(row => {
+            const conversation = row as Record<string, unknown>;
+            return Object.hasOwn(conversation, 'leads')
+              ? conversation
+              : { ...conversation, leads: [] };
+          })
+          : page;
       }
     }
   ]));
@@ -106,7 +116,7 @@ test('reports old revoked admin sessions as candidates', async () => {
   });
 });
 
-test('reports old eligible candidates while preserving recent and incomplete conversations', async () => {
+test('reports old completed and incomplete conversations but excludes recent, exact-cutoff, and lead-linked conversations', async () => {
   const database = databaseFixture({
     adminSession: [
       { id: 'expired-old', createdAt: new Date(cutoff.getTime() - day), expiresAt: new Date(cutoff), revokedAt: null },
@@ -114,10 +124,25 @@ test('reports old eligible candidates while preserving recent and incomplete con
       { id: 'revoked-recent', createdAt: new Date(now), expiresAt: new Date(now), revokedAt: now }
     ],
     conversation: [
-      { id: 'completed-old-no-lead', updatedAt: new Date(cutoff.getTime() - 1), isCompleted: true, _count: { leads: 0 } },
-      { id: 'completed-recent', updatedAt: now, isCompleted: true, _count: { leads: 0 } },
-      { id: 'incomplete-old', updatedAt: new Date(cutoff.getTime() - day), isCompleted: false, _count: { leads: 0 } },
-      { id: 'completed-old-with-lead', updatedAt: new Date(cutoff.getTime() - day), isCompleted: true, _count: { leads: 1 } }
+      { id: 'completed-old-no-lead', updatedAt: new Date(cutoff.getTime() - 1), isCompleted: true, _count: { leads: 0, retentionOutcomes: 0 } },
+      { id: 'completed-recent', updatedAt: now, isCompleted: true, _count: { leads: 0, retentionOutcomes: 4 } },
+      { id: 'incomplete-old', updatedAt: new Date(cutoff.getTime() - day), isCompleted: false, _count: { leads: 0, retentionOutcomes: 3 } },
+      {
+        id: 'completed-old-with-lead',
+        updatedAt: new Date(cutoff.getTime() - day),
+        isCompleted: true,
+        leads: [{ _count: { followUps: 0, notes: 0, activities: 0 } }],
+        _count: { leads: 1, retentionOutcomes: 20 }
+      },
+      { id: 'completed-exact-cutoff', updatedAt: cutoff, isCompleted: true, _count: { leads: 0, retentionOutcomes: 30 } },
+      { id: 'incomplete-recent', updatedAt: now, isCompleted: false, _count: { leads: 0, retentionOutcomes: 5 } },
+      {
+        id: 'incomplete-inventory-old',
+        updatedAt: new Date(cutoff.getTime() - day),
+        isCompleted: false,
+        leads: null,
+        _count: { leads: 0, retentionOutcomes: 0 }
+      }
     ],
     lead: [{ id: 'lead-old' }],
     followUp: [{ id: 'follow-up' }],
@@ -134,9 +159,15 @@ test('reports old eligible candidates while preserving recent and incomplete con
     excluded: 2
   });
   assert.deepStrictEqual(report.models.conversations, {
-    total: 4,
+    total: 7,
     eligibleCandidatesForReview: 1,
-    excluded: 3
+    excluded: 6,
+    dependencyInventoryIncompleteCount: 1,
+    retentionOutcomeDependencyWarning: {
+      referenceCount: 3,
+      deletionApproved: false,
+      message: 'Dependency references require review; this warning is not approval for deletion.'
+    }
   });
   assert.strictEqual(report.models.leads.eligibleCandidatesForReview, 0);
   assert.strictEqual(report.models.leads.excluded, 1);
@@ -227,7 +258,17 @@ test('reports zero totals and candidates for an empty dataset', async () => {
     assert.deepStrictEqual(counts, {
       total: 0,
       eligibleCandidatesForReview: 0,
-      excluded: 0
+      excluded: 0,
+      ...(counts === report.models.conversations
+        ? {
+          dependencyInventoryIncompleteCount: 0,
+          retentionOutcomeDependencyWarning: {
+            referenceCount: 0,
+            deletionApproved: false,
+            message: 'Dependency references require review; this warning is not approval for deletion.'
+          }
+        }
+        : {})
     });
   }
 });
@@ -243,9 +284,17 @@ test('uses a strict 90-day UTC cutoff for just-newer, exact, and just-older reco
       { id: 'just-older', createdAt: justOlder, expiresAt: now, revokedAt: now }
     ],
     conversation: [
-      { id: 'conversation-newer', updatedAt: justNewer, isCompleted: true, _count: { leads: 0 } },
-      { id: 'conversation-exact', updatedAt: exactCutoff, isCompleted: true, _count: { leads: 0 } },
-      { id: 'conversation-older', updatedAt: justOlder, isCompleted: true, _count: { leads: 0 } }
+      { id: 'conversation-newer', updatedAt: justNewer, isCompleted: true, _count: { leads: 0, retentionOutcomes: 0 } },
+      { id: 'conversation-exact', updatedAt: exactCutoff, isCompleted: true, _count: { leads: 0, retentionOutcomes: 0 } },
+      { id: 'conversation-older-completed', updatedAt: justOlder, isCompleted: true, _count: { leads: 0, retentionOutcomes: 2 } },
+      { id: 'conversation-older-incomplete', updatedAt: justOlder, isCompleted: false, _count: { leads: 0, retentionOutcomes: 0 } },
+      {
+        id: 'conversation-older-with-lead',
+        updatedAt: justOlder,
+        isCompleted: false,
+        leads: [{ _count: { followUps: 0, notes: 0, activities: 0 } }],
+        _count: { leads: 1, retentionOutcomes: 10 }
+      }
     ],
     lead: [],
     followUp: [],
@@ -263,7 +312,42 @@ test('uses a strict 90-day UTC cutoff for just-newer, exact, and just-older reco
   assert.strictEqual(report.cutoff, exactCutoff.toISOString());
   assert.strictEqual(report.models.adminSessions.eligibleCandidatesForReview, 1);
   assert.strictEqual(report.models.conversations.eligibleCandidatesForReview, 1);
+  assert.strictEqual(report.models.conversations.retentionOutcomeDependencyWarning.referenceCount, 2);
   assert.strictEqual(report.models.whatsappOutboundMessages.eligibleCandidatesForReview, 1);
+});
+
+test('aggregates dependency warning references once across conversation pagination', async () => {
+  const conversations = Array.from({ length: 2_001 }, (_, index) => ({
+    id: `conversation-${String(index).padStart(4, '0')}`,
+    updatedAt: new Date(cutoff.getTime() - 1),
+    isCompleted: index % 2 === 0,
+    leads: index === 1_999
+    ? [{ _count: { followUps: 0, notes: 0, activities: 0 } }]
+    : [],
+    _count: {
+    leads: index === 1_999 ? 1 : 0,
+    retentionOutcomes: index === 0 ? 2 : index === 1_999 ? 100 : index === 2_000 ? 3 : 0
+    }
+  }));
+  const pageCalls: Record<string, number> = {};
+  const database = databaseFixture({
+    adminSession: [],
+    conversation: conversations,
+    lead: [],
+    followUp: [],
+    internalNote: [],
+    activity: [],
+    processedWhatsappMessage: [],
+    whatsappOutboundMessage: []
+  }, pageCalls);
+
+  const report = await createApplicationDataRetentionReport(database, now);
+
+  assert.strictEqual(pageCalls.conversation, 2);
+  assert.strictEqual(report.models.conversations.total, 2_001);
+  assert.strictEqual(report.models.conversations.eligibleCandidatesForReview, 1_998);
+  assert.strictEqual(report.models.conversations.retentionOutcomeDependencyWarning.referenceCount, 5);
+  assert.strictEqual(report.models.conversations.retentionOutcomeDependencyWarning.deletionApproved, false);
 });
 
 test('calculates the 90-day threshold from the UTC instant across date boundaries', async () => {

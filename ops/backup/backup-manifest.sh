@@ -1,0 +1,132 @@
+#!/usr/bin/env bash
+
+load_backup_manifest() {
+  local manifest="$1"
+  local parsed
+
+  [[ -f "$manifest" && -r "$manifest" ]] || {
+    echo "Backup manifest is missing or unreadable." >&2
+    return 1
+  }
+
+  parsed="$(awk '
+    BEGIN { FS = "=" }
+    {
+      separator = index($0, "=")
+      if (separator < 2) {
+        invalid = 1
+        next
+      }
+      key = substr($0, 1, separator - 1)
+      value = substr($0, separator + 1)
+      if (key !~ /^[a-z][a-z0-9_]*$/ || key in seen) {
+        invalid = 1
+        next
+      }
+      seen[key] = 1
+      values[key] = value
+    }
+    END {
+      if (invalid ||
+          !("created_at_utc" in values) ||
+          !("compose_file" in values) ||
+          !("git_revision" in values) ||
+          !("whatsapp_provider" in values) ||
+          !("app_database" in values) ||
+          !("evolution_database" in values)) {
+        exit 1
+      }
+      if (values["created_at_utc"] !~ /^[0-9]{8}T[0-9]{6}Z$/ ||
+          values["compose_file"] == "" ||
+          values["git_revision"] == "") {
+        exit 1
+      }
+      if (values["whatsapp_provider"] != "meta" &&
+          values["whatsapp_provider"] != "evolution") {
+        exit 1
+      }
+      if (values["app_database"] !~ /^[A-Za-z0-9_]+$/ ||
+          values["evolution_database"] !~ /^[A-Za-z0-9_]+$/) {
+        exit 1
+      }
+
+      if (!("n8n_backup" in values)) {
+        if (!("n8n_database" in values) ||
+            values["n8n_database"] !~ /^[A-Za-z0-9_]+$/ ||
+            "n8n_exclusion" in values) {
+          exit 1
+        }
+        n8n_mode = "enabled"
+      } else if (values["n8n_backup"] == "enabled") {
+        if (!("n8n_database" in values) ||
+            values["n8n_database"] !~ /^[A-Za-z0-9_]+$/ ||
+            "n8n_exclusion" in values) {
+          exit 1
+        }
+        n8n_mode = "enabled"
+      } else if (values["n8n_backup"] == "excluded") {
+        if ("n8n_database" in values ||
+            values["n8n_exclusion"] != "explicitly_disabled_by_configuration") {
+          exit 1
+        }
+        n8n_mode = "excluded"
+      } else {
+        exit 1
+      }
+
+      n8n_database = values["n8n_database"]
+      if (n8n_database == "") n8n_database = "-"
+      printf "%s|%s|%s|%s|%s\n", values["whatsapp_provider"], \
+        values["app_database"], values["evolution_database"], \
+        n8n_mode, n8n_database
+    }
+  ' "$manifest")" || {
+    echo "Backup manifest is malformed or ambiguous." >&2
+    return 1
+  }
+
+  IFS='|' read -r backup_manifest_provider backup_manifest_app_database \
+    backup_manifest_evolution_database backup_manifest_n8n_mode \
+    backup_manifest_n8n_database <<< "$parsed"
+}
+
+require_backup_artifacts() {
+  local root="$1"
+  local scope="$2"
+  local n8n_mode="$3"
+  local provider="$4"
+  local required_file
+  local required_files=(globals.sql application.dump)
+
+  if [[ "$provider" == evolution ]]; then
+    required_files+=(evolution.dump)
+  fi
+
+  case "$scope" in
+    database)
+      if [[ "$n8n_mode" == enabled ]]; then
+        required_files+=(n8n.dump)
+      fi
+      ;;
+    verification)
+      required_files+=(caddy_data.tar.gz caddy_config.tar.gz)
+      if [[ "$n8n_mode" == enabled ]]; then
+        required_files+=(n8n.dump n8n_data.tar.gz)
+      fi
+      if [[ "$provider" == evolution ]]; then
+        required_files+=(evolution_redis_data.tar.gz)
+      fi
+      ;;
+    *)
+      echo "Unknown backup artifact validation scope." >&2
+      return 1
+      ;;
+  esac
+
+  for required_file in "${required_files[@]}"; do
+    if [[ ! -f "$root/$required_file" ]]; then
+      echo "Restored snapshot is missing $required_file" >&2
+      return 1
+    fi
+  done
+}

@@ -115,31 +115,32 @@ supported by production backup and restore-drill evidence.
 
 ## Monthly application-data cleanup
 
-The intended review schedule is the last calendar day of each month and must
-remain independent of the daily Cloudflare R2 backup. The backend retention
+Proposed design target only (not approved): monthly on the 1st at 04:00 in
+`Asia/Kolkata`, initially on Mac staging and independent of the daily
+Cloudflare R2 backup. No retention schedule is approved or active; host
+timezone, backup/restore readiness and runtime operation remain unverified
+prerequisites. The backend retention
 report uses a strict 90-day age threshold: its cutoff is the UTC generation
 instant minus exactly 90 days (90 × 24 hours), with only records strictly
-older than that instant counted as candidates. The report and manual
-candidate-counting command remain report-only, `--apply` is rejected, and no
-cleanup scheduler exists. Monthly review cadence does not authorize deletion.
+older than that instant counted as candidates. Destructive cleanup remains
+disabled.
 
-- **PENDING** Resolve and explicitly approve which record categories are
-  genuinely unnecessary, the age field for each approved category, and the
-  scheduler timezone if a destructive job is later approved. A report
-  candidate is not deletion authorization.
+- **PENDING** Verify backup/restore readiness and the Mac staging host's
+  timezone and scheduling behavior before any scheduler is activated.
 - **PENDING** Preserve the current exclusions: Leads and CRM history,
   follow-ups, internal notes, activities, inbound WhatsApp deduplication
-  records, incomplete/active conversations, pending/retryable/sending outbound
-  work, and ambiguous delivery outcomes.
+  records, recent or Lead-linked conversations, pending/retryable/sending
+  outbound work, and ambiguous delivery outcomes. Old Incomplete Conversations
+  with no Leads may be reported as candidates for review, but this limited
+  policy decision does not approve deletion.
 - **PENDING** Validate the retention policy against business and operational
-  requirements and confirm recovery safeguards before implementing or enabling
-  any destructive cleanup. This includes a successful backup and isolated
-  restore verification; neither is currently established by repository
-  evidence.
-- **PENDING** Only after approval and validation, implement and review a
-  cleanup job scheduled for month-end, independent of the daily backup timer.
-  Record a non-sensitive completion summary and per-model counts, and verify
-  that only explicitly approved records are removed.
+  requirements, analyze dependent records, and confirm recovery safeguards
+  before implementing or enabling destructive cleanup. This includes isolated
+  database tests, a successful backup, and isolated restore verification;
+  readiness is insufficient.
+- **PENDING** Only after those checks and dry-run/staging review, obtain
+  explicit approval for any destructive activation and separately approve the
+  proposed 1st-of-month schedule, host, and timezone.
 
 ## VPS migration and recovery
 

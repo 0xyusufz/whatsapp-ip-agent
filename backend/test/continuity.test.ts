@@ -140,6 +140,48 @@ Would you like to create a new enquiry?
 2. No – Keep my existing enquiry`);
   });
 
+  test('a retention-purged Conversation blocks arbitrary resurrection until explicit new enquiry', async () => {
+    const purgedAt = new Date('2026-09-01T00:00:00.000Z');
+    const conversation = await prisma.conversation.create({
+      data: {
+        channel: 'simulator',
+        externalUserId: 'retention-purged',
+        isCompleted: true,
+        retentionPurgedAt: purgedAt,
+        data: { flowType: 'patent', shared_name: 'Do not restore' }
+      }
+    });
+
+    const arbitraryResponse = await conversationService.handleMessage(
+      'simulator',
+      'retention-purged',
+      'hello again',
+      now
+    );
+    assert.strictEqual(
+      arbitraryResponse,
+      'Your previous enquiry has already been submitted. Please reply HELP to speak to our team, or BACK to start a new enquiry.'
+    );
+    assert.strictEqual(await prisma.lead.count({ where: { conversationId: conversation.id } }), 0);
+    assert.deepStrictEqual(
+      (await prisma.conversation.findUnique({ where: { id: conversation.id } }))?.retentionPurgedAt,
+      purgedAt
+    );
+
+    await conversationService.handleMessage('simulator', 'retention-purged', 'BACK', now);
+    const newEnquiryResponse = await conversationService.handleMessage(
+      'simulator',
+      'retention-purged',
+      '1',
+      now
+    );
+    assert.ok(newEnquiryResponse.includes('Q1. What type of IP protection are you looking for?'));
+    const restarted = await prisma.conversation.findUnique({ where: { id: conversation.id } });
+    assert.strictEqual(restarted?.retentionPurgedAt, null);
+    assert.strictEqual(restarted?.isCompleted, false);
+    assert.strictEqual(await prisma.lead.count({ where: { conversationId: conversation.id } }), 0);
+  });
+
   test('8. Completed commands remain available without changing the Lead', async () => {
     for (const [command, expected] of [
       ['HELP', 'HELP – Speak to our team'],

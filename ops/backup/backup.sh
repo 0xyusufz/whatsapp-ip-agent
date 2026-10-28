@@ -13,6 +13,14 @@ set -a
 source "$BACKUP_ENV_FILE"
 set +a
 
+case "${BACKUP_N8N_ENABLED:-}" in
+  true|false) ;;
+  *)
+    echo "BACKUP_N8N_ENABLED must be set exactly to true or false." >&2
+    exit 1
+    ;;
+esac
+
 : "${PRODUCTION_ENV_FILE:=/etc/whatsapp-ip-agent/production.env}"
 : "${COMPOSE_FILE:=docker-compose.prod.yml}"
 : "${COMPOSE_PROJECT_DIR:=/opt/whatsapp-ip-agent}"
@@ -60,12 +68,12 @@ quiesced=false
 stopped_n8n=false
 stopped_caddy=false
 stopped_evolution=false
-stopped_redis=false
+stopped_evolution_redis=false
 restart_quiesced_services() {
   local failed=0
 
   if [[ "$stopped_n8n" == true ]]; then
-    if "${compose[@]}" start n8n; then
+    if "${compose[@]}" --profile n8n start n8n; then
       stopped_n8n=false
     else
       echo "Failed to restart backup-paused service: n8n" >&2
@@ -80,9 +88,9 @@ restart_quiesced_services() {
       failed=1
     fi
   fi
-  if [[ "$stopped_redis" == true ]]; then
+  if [[ "$stopped_evolution_redis" == true ]]; then
     if "${compose[@]}" --profile evolution start evolution-redis; then
-      stopped_redis=false
+      stopped_evolution_redis=false
     else
       echo "Failed to restart backup-paused service: evolution-redis" >&2
       failed=1
@@ -134,9 +142,8 @@ manifest="$work_dir/manifest.txt"
   printf 'created_at_utc=%s\n' "$timestamp"
   printf 'compose_file=%s\n' "$COMPOSE_FILE"
   printf 'whatsapp_provider=%s\n' "$whatsapp_provider"
-  printf 'git_revision='
-  git rev-parse --verify HEAD 2>/dev/null || printf 'unknown'
-  printf '\n'
+  git_revision="$(git rev-parse --verify HEAD 2>/dev/null || printf 'unknown')"
+  printf 'git_revision=%s\n' "$git_revision"
 } > "$manifest"
 
 dump_database() {
@@ -159,6 +166,12 @@ service_running() {
   [[ $'\n'"$services"$'\n' == *$'\n'"$service"$'\n'* ]]
 }
 
+n8n_service_running() {
+  local services
+  services="$("${compose[@]}" --profile n8n ps --status running --services)"
+  [[ $'\n'"$services"$'\n' == *$'\nn8n\n'* ]]
+}
+
 evolution_service_running() {
   local service="$1"
   local services
@@ -177,43 +190,81 @@ archive_volume() {
 }
 
 app_database="${BACKUP_APP_DATABASE:-whatsapp_agent}"
-n8n_database="${BACKUP_N8N_DATABASE:-n8n}"
 evolution_database="${BACKUP_EVOLUTION_DATABASE:-evolution}"
+if [[ "$BACKUP_N8N_ENABLED" == true ]]; then
+  n8n_database="${BACKUP_N8N_DATABASE:-n8n}"
+  n8n_volume="${BACKUP_N8N_VOLUME:-${COMPOSE_PROJECT_NAME:-whatsapp-ip-agent-prod}_n8n_data}"
+fi
+
+if [[ "$BACKUP_N8N_ENABLED" == true ]]; then
+  n8n_configured_services="$("${compose[@]}" --profile n8n config --services)" || {
+    echo "Could not inspect the Compose n8n profile while BACKUP_N8N_ENABLED=true." >&2
+    exit 1
+  }
+  if ! grep -Fxq 'n8n' <<< "$n8n_configured_services"; then
+    echo "BACKUP_N8N_ENABLED=true, but the n8n service is not configured in Compose." >&2
+    exit 1
+  fi
+  if ! n8n_service_running; then
+    echo "BACKUP_N8N_ENABLED=true, but the n8n service/container is not running." >&2
+    exit 1
+  fi
+  if ! "${compose[@]}" exec -T postgres sh -c \
+    'psql -U "$POSTGRES_USER" -d "$1" -tA -c "SELECT 1"' sh "$n8n_database" >/dev/null 2>&1; then
+    echo "BACKUP_N8N_ENABLED=true, but the n8n database is missing or unavailable." >&2
+    exit 1
+  fi
+  if ! docker volume inspect "$n8n_volume" >/dev/null 2>&1; then
+    echo "BACKUP_N8N_ENABLED=true, but the configured n8n volume is missing or unavailable." >&2
+    exit 1
+  fi
+fi
+
 dump_globals
 
 quiesced=true
-if service_running n8n; then
-  "${compose[@]}" stop n8n >/dev/null
+if [[ "$BACKUP_N8N_ENABLED" == true ]] && n8n_service_running; then
   stopped_n8n=true
+  "${compose[@]}" --profile n8n stop n8n >/dev/null
 fi
 if service_running caddy; then
-  "${compose[@]}" stop caddy >/dev/null
   stopped_caddy=true
+  "${compose[@]}" stop caddy >/dev/null
 fi
 if [[ "$include_evolution" == true ]]; then
   if evolution_service_running evolution; then
-    "${compose[@]}" --profile evolution stop evolution >/dev/null
     stopped_evolution=true
+    "${compose[@]}" --profile evolution stop evolution >/dev/null
   fi
   if evolution_service_running evolution-redis; then
+    stopped_evolution_redis=true
     "${compose[@]}" --profile evolution stop evolution-redis >/dev/null
-    stopped_redis=true
   fi
 fi
 
 dump_database "$app_database" "$work_dir/application.dump"
-dump_database "$n8n_database" "$work_dir/n8n.dump"
+if [[ "$BACKUP_N8N_ENABLED" == true ]]; then
+  dump_database "$n8n_database" "$work_dir/n8n.dump"
+fi
 if [[ "$include_evolution" == true ]]; then
   dump_database "$evolution_database" "$work_dir/evolution.dump"
 fi
 
 {
   printf 'app_database=%s\n' "$app_database"
-  printf 'n8n_database=%s\n' "$n8n_database"
   printf 'evolution_database=%s\n' "$evolution_database"
+  if [[ "$BACKUP_N8N_ENABLED" == true ]]; then
+    printf 'n8n_backup=enabled\n'
+    printf 'n8n_database=%s\n' "$n8n_database"
+  else
+    printf 'n8n_backup=excluded\n'
+    printf 'n8n_exclusion=explicitly_disabled_by_configuration\n'
+  fi
 } >> "$manifest"
 
-archive_volume "${BACKUP_N8N_VOLUME:-${COMPOSE_PROJECT_NAME:-whatsapp-ip-agent-prod}_n8n_data}" "n8n_data.tar.gz"
+if [[ "$BACKUP_N8N_ENABLED" == true ]]; then
+  archive_volume "$n8n_volume" "n8n_data.tar.gz"
+fi
 archive_volume "${BACKUP_CADDY_DATA_VOLUME:-${COMPOSE_PROJECT_NAME:-whatsapp-ip-agent-prod}_caddy_data}" "caddy_data.tar.gz"
 archive_volume "${BACKUP_CADDY_CONFIG_VOLUME:-${COMPOSE_PROJECT_NAME:-whatsapp-ip-agent-prod}_caddy_config}" "caddy_config.tar.gz"
 

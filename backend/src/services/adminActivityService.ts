@@ -19,10 +19,16 @@ export async function createActivity(
   db: DatabaseClient,
   leadId: string,
   type: typeof ACTIVITY_TYPES[number],
-  description: string
+  description: string,
+  createdAt?: Date
 ) {
   return db.activity.create({
-    data: { leadId, type: type as ActivityType, description },
+    data: {
+      leadId,
+      type: type as ActivityType,
+      description,
+      ...(createdAt ? { createdAt } : {})
+    },
     select: { id: true, leadId: true, type: true, description: true, createdAt: true }
   });
 }

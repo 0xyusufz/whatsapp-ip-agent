@@ -2,6 +2,8 @@ import prisma from '../db/prisma';
 import { LeadStatus } from '@prisma/client';
 import { createActivity } from './adminActivityService';
 import { getQuestionnaireProgress } from '../engine/questionnaireProgress';
+import { lockLeadRetentionGroup } from '../db/repositories/retentionLockRepository';
+import { getClosedAtForLeadStatusTransition } from './leadStatusTransition';
 
 export interface LeadFilter {
   page?: number;
@@ -285,15 +287,31 @@ export class AdminLeadService {
 
   async updateLeadStatus(id: string, status: AdminLeadStatus) {
     return prisma.$transaction(async (tx) => {
-      const existing = await tx.lead.findUnique({ where: { id }, select: { status: true } });
+      const conversationId = await lockLeadRetentionGroup(tx, id);
+      if (!conversationId) {
+        const error = new Error('Lead not found');
+        (error as Error & { code?: string }).code = 'P2025';
+        throw error;
+      }
+      const existing = await tx.lead.findUnique({
+        where: { id },
+        select: { status: true, closedAt: true }
+      });
       if (!existing) {
         const error = new Error('Lead not found');
         (error as Error & { code?: string }).code = 'P2025';
         throw error;
       }
+      const changedAt = new Date();
+      const closedAt = getClosedAtForLeadStatusTransition(
+        existing.status,
+        status as LeadStatus,
+        existing.closedAt,
+        changedAt
+      );
       const lead = await tx.lead.update({
         where: { id },
-        data: { status: status as LeadStatus },
+        data: { status: status as LeadStatus, closedAt },
         select: {
           id: true,
           conversationId: true,
@@ -311,7 +329,13 @@ export class AdminLeadService {
         }
       });
       if (existing.status !== status) {
-        await createActivity(tx, id, 'LEAD_STATUS_CHANGED', `Status changed to ${readableStatus(status)}`);
+        await createActivity(
+          tx,
+          id,
+          'LEAD_STATUS_CHANGED',
+          `Status changed to ${readableStatus(status)}`,
+          changedAt
+        );
       }
       return lead;
     });

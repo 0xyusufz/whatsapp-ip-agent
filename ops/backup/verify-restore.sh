@@ -2,6 +2,9 @@
 set -Eeuo pipefail
 
 umask 077
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+# shellcheck disable=SC1091
+source "$script_dir/backup-manifest.sh"
 
 : "${BACKUP_ENV_FILE:=/etc/whatsapp-ip-agent/backup.env}"
 if [[ ! -r "$BACKUP_ENV_FILE" ]]; then
@@ -56,39 +59,13 @@ if [[ "$manifest_count" -ne 1 ]]; then
   exit 1
 fi
 root="$(dirname "$manifest_path")"
-manifest_value() {
-  local key="$1"
-  awk -F= -v key="$key" '$1 == key { print substr($0, index($0, "=") + 1) }' "$root/manifest.txt"
-}
-
-provider="$(manifest_value whatsapp_provider)"
-app_database="$(manifest_value app_database)"
-n8n_database="$(manifest_value n8n_database)"
-evolution_database="$(manifest_value evolution_database)"
-for database in "$app_database" "$n8n_database" "$evolution_database"; do
-  if [[ -z "$database" || ! "$database" =~ ^[A-Za-z0-9_]+$ ]]; then
-    echo "Snapshot manifest contains an invalid database name." >&2
-    exit 1
-  fi
-done
-
-for required_file in manifest.txt globals.sql application.dump n8n.dump n8n_data.tar.gz caddy_data.tar.gz caddy_config.tar.gz; do
-  if [[ ! -f "$root/$required_file" ]]; then
-    echo "Restored snapshot is missing $required_file" >&2
-    exit 1
-  fi
-done
-if [[ "$provider" == "evolution" ]]; then
-  for required_file in evolution.dump evolution_redis_data.tar.gz; do
-    if [[ ! -f "$root/$required_file" ]]; then
-      echo "Evolution snapshot is missing $required_file" >&2
-      exit 1
-    fi
-  done
-elif [[ "$provider" != "meta" ]]; then
-  echo "Snapshot manifest has an unsupported provider: $provider" >&2
-  exit 1
-fi
+load_backup_manifest "$root/manifest.txt"
+provider="$backup_manifest_provider"
+app_database="$backup_manifest_app_database"
+evolution_database="$backup_manifest_evolution_database"
+n8n_backup_mode="$backup_manifest_n8n_mode"
+n8n_database="$backup_manifest_n8n_database"
+require_backup_artifacts "$root" verification "$n8n_backup_mode" "$provider"
 
 docker run -d --network none --name "$container_name" \
   -e POSTGRES_USER=restore_admin \
@@ -110,11 +87,13 @@ done
 docker cp "$root/globals.sql" "$container_name:/tmp/globals.sql"
 docker exec "$container_name" psql -U restore_admin -d postgres -v ON_ERROR_STOP=1 -f /tmp/globals.sql >/dev/null
 docker exec "$container_name" createdb -U restore_admin "$app_database"
-docker exec "$container_name" createdb -U restore_admin "$n8n_database"
 docker cp "$root/application.dump" "$container_name:/tmp/application.dump"
-docker cp "$root/n8n.dump" "$container_name:/tmp/n8n.dump"
 docker exec "$container_name" pg_restore -U restore_admin --no-owner --no-acl -d "$app_database" /tmp/application.dump
-docker exec "$container_name" pg_restore -U restore_admin --no-owner --no-acl -d "$n8n_database" /tmp/n8n.dump
+if [[ "$n8n_backup_mode" == enabled ]]; then
+  docker exec "$container_name" createdb -U restore_admin "$n8n_database"
+  docker cp "$root/n8n.dump" "$container_name:/tmp/n8n.dump"
+  docker exec "$container_name" pg_restore -U restore_admin --no-owner --no-acl -d "$n8n_database" /tmp/n8n.dump
+fi
 
 docker exec "$container_name" psql -U restore_admin -d "$app_database" -v ON_ERROR_STOP=1 \
   -c 'SELECT count(*) FROM "conversations";' >/dev/null

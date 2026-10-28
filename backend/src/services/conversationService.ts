@@ -13,6 +13,7 @@ import { LeadCreateInput } from '../db/repositories/leadRepository';
 import { Prisma } from '@prisma/client';
 import prisma from '../db/prisma';
 import { whatsappOutboundMessageRepository } from '../db/repositories/whatsappOutboundMessageRepository';
+import { lockConversationRetentionGroup } from '../db/repositories/retentionLockRepository';
 
 const STALE_AFTER_MS = 24 * 60 * 60 * 1000;
 const CONTINUITY_META_KEY = '_conversationMeta';
@@ -191,6 +192,10 @@ export class ConversationService {
     if (!conversation) {
       conversation = await conversationRepository.create(channel, externalUserId, db);
     }
+    await lockConversationRetentionGroup(db, conversation.id);
+    const lockedConversation = await db.conversation.findUnique({ where: { id: conversation.id } });
+    if (!lockedConversation) throw new Error('Conversation disappeared while acquiring retention lock');
+    conversation = lockedConversation;
 
     // 2. Reconstruct ConversationState
     const storedData = conversation.data as ConversationData;
@@ -206,7 +211,11 @@ export class ConversationService {
     const pending = getContinuityMeta(data);
     const stale = now.getTime() - conversation.updatedAt.getTime() >= STALE_AFTER_MS;
 
-    if (conversation.isCompleted && !(await leadRepository.findByConversationId(conversation.id, db))) {
+    if (
+      conversation.isCompleted &&
+      conversation.retentionPurgedAt === null &&
+      !(await leadRepository.findByConversationId(conversation.id, db))
+    ) {
       const recoveredLead = await leadRepository.createFromConversation(
         conversation.id,
         buildLeadData(withoutContinuityMeta(data)),
@@ -256,6 +265,7 @@ export class ConversationService {
           return { response: getQuestionResponse(currentQuestion || QUESTIONNAIRE.main_menu), notifications };
         }
 
+        await conversationRepository.clearRetentionPurgeMarkerForNewEnquiry(conversation.id, db);
         await conversationRepository.updateState(conversation.id, 'main_menu', {}, false, db);
         return { response: getQuestionResponse(QUESTIONNAIRE.main_menu), notifications };
       }

@@ -143,32 +143,40 @@ from the UTC instant without calendar rounding. Only records strictly older
 than that cutoff qualify; a record exactly at the cutoff does not. The current
 report is not a cleanup job and does not delete or update application records.
 
-The monthly review process remains intended for the last calendar day of each
-month, independently of the daily backup. This review cadence is separate from
-the fixed 90-day age threshold and does not imply approval to delete. The
-report is only a count-only review aid; it does not implement or schedule
-deletion. The report's age field also varies by model, so policy approval must
-confirm which records are genuinely unnecessary and which timestamp governs
-each approved category.
+Proposed design target only (not approved): monthly processing on the 1st at
+04:00 in `Asia/Kolkata`, initially on Mac staging and independently of the
+daily backup. No retention schedule is approved or active. Host timezone,
+backup/restore readiness, and runtime operation remain unverified prerequisites.
+The rolling 90-day threshold is separate from this proposed monthly cadence.
+The report remains read-only; destructive cleanup is not enabled.
 
-Current report safeguards exclude all Leads, FollowUps, InternalNotes, and
-Activities; incomplete conversations; conversations with Leads; all
+The existing count-only report excludes all Leads, FollowUps, InternalNotes,
+and Activities; recent conversations and conversations with Leads; all
 ProcessedWhatsappMessage inbound deduplication records; pending, retryable, or
 sending outbound messages; and outbound records with ambiguous delivery
-outcomes. Old revoked or expired admin sessions, completed conversations with
-no Lead, and old sent or definitive-failed outbound messages may be counted as
-candidates for review. Candidate status is not approval to delete. Do not
-remove CRM history, inbound deduplication records, active conversations, or
-WhatsApp reliability records without explicit policy approval. A manual
-candidate-counting command exists, but it is report-only: deletion is not
-implemented through the supported command, and `--apply` is rejected.
+outcomes. A separate dry-run preview evaluates whole Lead groups by
+Conversation ID using verified `closedAt` values and pending FollowUps; it
+reports IDs, dependent counts, and skip reasons without personal data.
+Candidate status is not approval to delete. The only confirmed candidate-scope
+decision is that Conversations, including incomplete ones, may qualify for
+review when `updatedAt < cutoff` and they have no linked Leads. This does not
+authorize deletion. Do not remove CRM history, inbound deduplication records,
+active conversations, or WhatsApp reliability records. The supported cleanup
+CLI remains dry-run only and rejects `--apply`.
 
-Do not enable destructive cleanup until the retention policy and recovery
-safeguards have been validated, including a successful backup and an isolated
-restore verification. Any future cleanup must record a non-sensitive summary
-of its outcome and per-model counts. Monthly cleanup scheduling and completion
-summaries are not implemented or verified. No deletion categories or recovery
-safeguards have been approved for destructive cleanup.
+Do not enable destructive cleanup until dependent-record analysis is complete,
+isolated database tests pass, and backup/restore readiness is verified,
+including a successful backup and isolated restore verification. Any future
+cleanup must record a non-sensitive summary of its outcome and per-model
+counts. Monthly cleanup scheduling and completion summaries are not
+implemented or verified. No complete Lead-group or destructive deletion policy
+is approved. Explicit activation approval is also required before enabling
+execution.
+
+The existing backup email alert's Authorization-header construction remains an
+unresolved, separately scoped issue. It has not been changed as part of
+retention work; alert delivery for retention reports or failures must not rely
+on it until independently corrected and verified.
 
 The report reads multiple pages and calculates each model's counts separately.
 Concurrent application writes during a report can therefore make its counts

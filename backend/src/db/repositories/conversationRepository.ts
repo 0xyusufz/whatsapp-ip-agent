@@ -52,6 +52,16 @@ export class ConversationRepository {
       }
     });
   }
+
+  async clearRetentionPurgeMarkerForNewEnquiry(
+    id: string,
+    db: DatabaseClient = prisma
+  ): Promise<void> {
+    await db.conversation.updateMany({
+      where: { id, retentionPurgedAt: { not: null } },
+      data: { retentionPurgedAt: null }
+    });
+  }
 }
 
 export const conversationRepository = new ConversationRepository();

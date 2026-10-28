@@ -53,10 +53,12 @@ model Conversation {
   currentQuestionId String?   @map("current_question_id")
   data              Json      @default("{}")
   isCompleted       Boolean   @default(false) @map("is_completed")
-  createdAt         DateTime  @default(now()) @map("created_at")
+  retentionPurgedAt  DateTime? @map("retention_purged_at")
+  createdAt          DateTime  @default(now()) @map("created_at")
   updatedAt         DateTime  @updatedAt @map("updated_at")
 
   leads             Lead[]
+  retentionOutcomes ApplicationDataRetentionGroupOutcome[]
 
   @@unique([channel, externalUserId])
   @@index([isCompleted])
@@ -80,6 +82,7 @@ model Lead {
   answers         Json      @default("{}")
   status          LeadStatus @default(NEW)
 
+  closedAt        DateTime? @map("closed_at")
   createdAt       DateTime  @default(now()) @map("created_at")
 
   followUps       FollowUp[]
@@ -166,4 +169,41 @@ model WhatsappOutboundMessage {
 
   @@index([status, nextAttemptAt])
   @@map("whatsapp_outbound_messages")
+}
+
+model ApplicationDataRetentionRun {
+  id                   String   @id @default(uuid())
+  monthKey             String   @unique @map("month_key")
+  scheduledAt          DateTime @map("scheduled_at")
+  generatedAt          DateTime @map("generated_at")
+  cutoff               DateTime
+  status               String   @default("CLAIMED")
+  notificationStatus   String   @default("NOT_READY") @map("notification_status")
+  notificationAttempts Int      @default(0) @map("notification_attempts")
+  report               Json?
+  startedAt            DateTime @default(now()) @map("started_at")
+  completedAt          DateTime? @map("completed_at")
+
+  groups               ApplicationDataRetentionGroupOutcome[]
+
+  @@map("application_data_retention_runs")
+}
+
+model ApplicationDataRetentionGroupOutcome {
+  id                 String   @id @default(uuid())
+  runId              String   @map("run_id")
+  run                ApplicationDataRetentionRun @relation(fields: [runId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  conversationId     String   @map("conversation_id")
+  conversation       Conversation @relation(fields: [conversationId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  status             String
+  reason             String?
+  leadCount          Int      @default(0) @map("lead_count")
+  followUpCount      Int      @default(0) @map("follow_up_count")
+  internalNoteCount  Int      @default(0) @map("internal_note_count")
+  activityCount      Int      @default(0) @map("activity_count")
+  createdAt          DateTime @default(now()) @map("created_at")
+
+  @@unique([runId, conversationId])
+  @@index([runId, status])
+  @@map("application_data_retention_group_outcomes")
 }

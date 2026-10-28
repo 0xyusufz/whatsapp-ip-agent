@@ -35,9 +35,11 @@ function databaseFixture(options: FixtureOptions = {}): {
     findMany: async (args: {
       cursor?: Record<string, string>;
       take?: number;
+      where?: { leads?: { some?: Record<string, never> } };
     }) => {
       if (options.failFindMany === model) throw new Error('Read failed');
       pageCalls[model] = (pageCalls[model] ?? 0) + 1;
+      if (model === 'conversation' && args.where?.leads?.some) return [];
       const cursor = args.cursor?.id;
       const rows = [...rowsByModel[model]].sort((left, right) =>
         String(left.id).localeCompare(String(right.id))
@@ -45,12 +47,33 @@ function databaseFixture(options: FixtureOptions = {}): {
       const start = cursor
         ? rows.findIndex(row => row.id === cursor) + 1
         : 0;
-      return rows.slice(start, start + (args.take ?? rows.length));
+      return rows.slice(start, start + (args.take ?? rows.length)).map(row => {
+        if (model !== 'conversation') return row;
+        const conversation = { ...row };
+        const counts = conversation._count;
+        if (typeof counts === 'object' && counts !== null) {
+          conversation._count = {
+            ...(counts as Record<string, unknown>),
+            retentionOutcomes:
+              (counts as Record<string, unknown>).retentionOutcomes ?? 0
+          };
+        }
+        if (!Object.hasOwn(conversation, 'leads')) conversation.leads = [];
+        return conversation;
+      });
     },
-    deleteMany: async () => {
-      mutations.push(`${model}.deleteMany`);
-      throw new Error(`Unexpected deletion attempt: ${model}`);
-    }
+    ...Object.fromEntries([
+      'create',
+      'update',
+      'delete',
+      'upsert',
+      'createMany',
+      'updateMany',
+      'deleteMany'
+    ].map(method => [method, async () => {
+      mutations.push(`${model}.${method}`);
+      throw new Error(`Unexpected Prisma mutation method called: ${model}.${method}`);
+    }]))
   });
 
   const client = {
@@ -58,7 +81,11 @@ function databaseFixture(options: FixtureOptions = {}): {
     conversation: delegate('conversation'),
     whatsappOutboundMessage: delegate('whatsappOutboundMessage'),
     $transaction: async <T>(callback: (transaction: unknown) => Promise<T>) =>
-      callback(client)
+      callback(client),
+    $executeRaw: () => { throw new Error('Unexpected Prisma raw-write method called: $executeRaw'); },
+    $executeRawUnsafe: () => { throw new Error('Unexpected Prisma raw-write method called: $executeRawUnsafe'); },
+    $queryRaw: () => { throw new Error('Unexpected Prisma raw-query method called: $queryRaw'); },
+    $queryRawUnsafe: () => { throw new Error('Unexpected Prisma raw-query method called: $queryRawUnsafe'); }
   };
 
   return {
@@ -79,7 +106,7 @@ test('dry-run is the default and never calls Prisma deletion methods', async () 
       isCompleted: true,
       _count: { leads: 0 }
     }, {
-      id: 'incomplete',
+      id: 'incomplete-old-no-lead',
       updatedAt: oldDate,
       isCompleted: false,
       _count: { leads: 0 }
@@ -88,6 +115,16 @@ test('dry-run is the default and never calls Prisma deletion methods', async () 
       updatedAt: oldDate,
       isCompleted: true,
       _count: { leads: 1 }
+    }, {
+      id: 'incomplete-recent-no-lead',
+      updatedAt: generatedAt,
+      isCompleted: false,
+      _count: { leads: 0 }
+    }, {
+      id: 'incomplete-exact-cutoff-no-lead',
+      updatedAt: cutoff,
+      isCompleted: false,
+      _count: { leads: 0 }
     }],
     whatsappOutboundMessage: [
       { id: 'sent', updatedAt: oldDate, status: 'sent', lastError: null }
@@ -103,10 +140,38 @@ test('dry-run is the default and never calls Prisma deletion methods', async () 
   assert.deepStrictEqual(fixture.mutations, []);
   assert.strictEqual(result.models.adminSessions.candidateCount, 1);
   assert.strictEqual(result.models.adminSessions.deletedCount, 0);
-  assert.strictEqual(result.models.conversations.reportCandidateCount, 1);
+  assert.strictEqual(result.models.conversations.reportCandidateCount, 2);
+  assert.strictEqual(result.models.conversations.dependencyInventoryIncompleteCount, 1);
   assert.strictEqual(result.models.conversations.deletedCount, 0);
-  assert.match(result.models.conversations.reason, /continuity state/);
+  assert.match(result.models.conversations.reason, /disabled/);
   assert.strictEqual(result.models.whatsappOutboundMessages.candidateCount, 1);
+});
+
+test('dry-run includes only old no-Lead Conversations with a complete dependency inventory', async () => {
+  const fixture = databaseFixture({
+    conversation: [
+      { id: 'completed-old-no-lead', updatedAt: oldDate, isCompleted: true, _count: { leads: 0, retentionOutcomes: 2 } },
+      { id: 'incomplete-old-no-lead', updatedAt: oldDate, isCompleted: false, _count: { leads: 0, retentionOutcomes: 0 } },
+      { id: 'incomplete-old-with-lead', updatedAt: oldDate, isCompleted: false, _count: { leads: 1, retentionOutcomes: 10 } },
+      { id: 'incomplete-recent-no-lead', updatedAt: generatedAt, isCompleted: false, _count: { leads: 0, retentionOutcomes: 5 } },
+      { id: 'incomplete-exact-cutoff-no-lead', updatedAt: cutoff, isCompleted: false, _count: { leads: 0, retentionOutcomes: 7 } }
+    ]
+  });
+
+  const result = await cleanupApplicationDataRetention({
+    database: fixture.database,
+    generatedAt
+  });
+
+  assert.strictEqual(result.models.conversations.reportCandidateCount, 1);
+  assert.strictEqual(result.models.conversations.dependencyInventoryIncompleteCount, 1);
+  assert.deepStrictEqual(result.models.conversations.retentionOutcomeDependencyWarning, {
+    referenceCount: 2,
+    deletionApproved: false,
+    message: 'Dependency references require review; this warning is not approval for deletion.'
+  });
+  assert.strictEqual(result.models.conversations.deletedCount, 0);
+  assert.deepStrictEqual(fixture.mutations, []);
 });
 
 test('CLI accepts no options and rejects all arguments, including --apply', () => {

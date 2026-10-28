@@ -1,6 +1,7 @@
 import { FollowUpStatus } from '@prisma/client';
 import prisma from '../db/prisma';
 import { createActivity } from './adminActivityService';
+import { lockLeadRetentionGroup } from '../db/repositories/retentionLockRepository';
 
 export const FOLLOW_UP_STATUSES = ['PENDING', 'COMPLETED', 'CANCELLED'] as const;
 export type AdminFollowUpStatus = typeof FOLLOW_UP_STATUSES[number];
@@ -82,10 +83,8 @@ export class AdminFollowUpService {
   }
 
   async create(input: FollowUpInput) {
-    const lead = await prisma.lead.findUnique({ where: { id: input.leadId }, select: { id: true } });
-    if (!lead) return null;
-
     return prisma.$transaction(async (tx) => {
+      if (!await lockLeadRetentionGroup(tx, input.leadId)) return null;
       const followUp = await tx.followUp.create({
         data: {
           leadId: input.leadId,
@@ -107,20 +106,26 @@ export class AdminFollowUpService {
           select: { leadId: true, scheduledAt: true, note: true }
         });
         if (!existing) return null;
+        if (!await lockLeadRetentionGroup(tx, existing.leadId)) return null;
+        const current = await tx.followUp.findUnique({
+          where: { id },
+          select: { leadId: true, scheduledAt: true, note: true }
+        });
+        if (!current) return null;
         const followUp = await tx.followUp.update({ where: { id }, data, select: followUpSelect });
         const scheduledChanged = data.scheduledAt
-          && data.scheduledAt.getTime() !== existing.scheduledAt.getTime();
-        const noteChanged = data.note !== undefined && data.note !== existing.note;
+          && data.scheduledAt.getTime() !== current.scheduledAt.getTime();
+        const noteChanged = data.note !== undefined && data.note !== current.note;
         if (scheduledChanged || noteChanged) {
           const changes = [
             scheduledChanged
-              ? `from ${existing.scheduledAt.toISOString()} to ${data.scheduledAt!.toISOString()}`
+              ? `from ${current.scheduledAt.toISOString()} to ${data.scheduledAt!.toISOString()}`
               : undefined,
             noteChanged ? 'note changed' : undefined
           ].filter(Boolean).join('; ');
           await createActivity(
             tx,
-            existing.leadId,
+            current.leadId,
             'FOLLOW_UP_RESCHEDULED',
             `Follow-up rescheduled${changes ? ` (${changes})` : ''}`
           );
@@ -138,8 +143,14 @@ export class AdminFollowUpService {
       return await prisma.$transaction(async (tx) => {
         const existing = await tx.followUp.findUnique({ where: { id }, select: { leadId: true, status: true } });
         if (!existing) return null;
+        if (!await lockLeadRetentionGroup(tx, existing.leadId)) return null;
+        const currentExisting = await tx.followUp.findUnique({
+          where: { id },
+          select: { leadId: true, status: true }
+        });
+        if (!currentExisting) return null;
         if (status === FollowUpStatus.PENDING) throw new FollowUpStatusConflictError();
-        if (existing.status !== FollowUpStatus.PENDING) throw new FollowUpStatusConflictError();
+        if (currentExisting.status !== FollowUpStatus.PENDING) throw new FollowUpStatusConflictError();
 
         const updated = await tx.followUp.updateMany({
           where: { id, status: FollowUpStatus.PENDING },
@@ -158,7 +169,7 @@ export class AdminFollowUpService {
         if (!followUp) return null;
         const type = status === 'COMPLETED' ? 'FOLLOW_UP_COMPLETED' : 'FOLLOW_UP_CANCELLED';
         const description = status === 'COMPLETED' ? 'Follow-up completed' : 'Follow-up cancelled';
-        await createActivity(tx, existing.leadId, type, description);
+        await createActivity(tx, currentExisting.leadId, type, description);
         return followUp;
       });
     } catch (error: any) {

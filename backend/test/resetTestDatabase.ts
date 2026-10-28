@@ -23,6 +23,8 @@ async function resetTestDatabase(): Promise<void> {
       throw new Error('Test database identity check failed.');
     }
 
+    await prisma.applicationDataRetentionGroupOutcome.deleteMany({});
+    await prisma.applicationDataRetentionRun.deleteMany({});
     await prisma.lead.deleteMany({});
     await prisma.conversation.deleteMany({});
     await prisma.processedWhatsappMessage.deleteMany({});

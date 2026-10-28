@@ -2,6 +2,9 @@
 set -Eeuo pipefail
 
 umask 077
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+# shellcheck disable=SC1091
+source "$script_dir/backup-manifest.sh"
 
 : "${BACKUP_ENV_FILE:=/etc/whatsapp-ip-agent/backup.env}"
 if [[ ! -r "$BACKUP_ENV_FILE" ]]; then
@@ -49,6 +52,14 @@ trap cleanup_partial_restore EXIT
 mkdir "$RESTORE_TARGET_DIR"
 restore_target_created=true
 restic restore "$RESTORE_SNAPSHOT" --target "$RESTORE_TARGET_DIR"
+
+mapfile -t manifests < <(find "$RESTORE_TARGET_DIR" -type f -name manifest.txt -print)
+if [[ "${#manifests[@]}" -ne 1 ]]; then
+  echo "Expected exactly one backup manifest in the restored snapshot." >&2
+  exit 1
+fi
+root="$(dirname "${manifests[0]}")"
+load_backup_manifest "$root/manifest.txt"
 echo "Snapshot restored to $RESTORE_TARGET_DIR."
 
 if [[ "${RESTORE_DATABASES:-no}" == "yes" ]]; then
@@ -56,6 +67,13 @@ if [[ "${RESTORE_DATABASES:-no}" == "yes" ]]; then
     echo "Set CONFIRM_DATABASE_RESTORE=yes to restore PostgreSQL databases." >&2
     exit 1
   fi
+  provider="$backup_manifest_provider"
+  app_database="$backup_manifest_app_database"
+  evolution_database="$backup_manifest_evolution_database"
+  n8n_backup_mode="$backup_manifest_n8n_mode"
+  n8n_database="$backup_manifest_n8n_database"
+  require_backup_artifacts "$root" database "$n8n_backup_mode" "$provider"
+
   : "${PRODUCTION_ENV_FILE:=/etc/whatsapp-ip-agent/production.env}"
   : "${COMPOSE_FILE:=docker-compose.prod.yml}"
   : "${COMPOSE_PROJECT_DIR:=/opt/whatsapp-ip-agent}"
@@ -67,47 +85,15 @@ if [[ "${RESTORE_DATABASES:-no}" == "yes" ]]; then
     exit 1
   fi
 
-  mapfile -t manifests < <(find "$RESTORE_TARGET_DIR" -type f -name manifest.txt -print)
-  if [[ "${#manifests[@]}" -ne 1 ]]; then
-    echo "Expected exactly one backup manifest in the restored snapshot." >&2
-    exit 1
-  fi
-  root="$(dirname "${manifests[0]}")"
-  manifest_value() {
-    local key="$1"
-    awk -F= -v key="$key" '$1 == key { print substr($0, index($0, "=") + 1) }' "$root/manifest.txt"
-  }
-  provider="$(manifest_value whatsapp_provider)"
-  app_database="$(manifest_value app_database)"
-  n8n_database="$(manifest_value n8n_database)"
-  evolution_database="$(manifest_value evolution_database)"
-  for database in "$app_database" "$n8n_database" "$evolution_database"; do
-    if [[ ! "$database" =~ ^[A-Za-z0-9_]+$ ]]; then
-      echo "Unsafe database name: $database" >&2
-      exit 1
-    fi
-  done
-  if [[ "$provider" != meta && "$provider" != evolution ]]; then
-    echo "Snapshot manifest has an unsupported provider: $provider" >&2
-    exit 1
-  fi
-  required_files=(globals.sql application.dump n8n.dump)
-  if [[ "$provider" == evolution ]]; then
-    required_files+=(evolution.dump)
-  fi
-  for required_file in "${required_files[@]}"; do
-    if [[ ! -f "$root/$required_file" ]]; then
-      echo "Restored snapshot is missing $required_file" >&2
-      exit 1
-    fi
-  done
-
   config_args=()
   if [[ "$provider" == evolution ]]; then
     config_args+=(--profile evolution)
   fi
   compose_services="$("${compose[@]}" "${config_args[@]}" config --services)"
-  database_clients=(n8n backend)
+  database_clients=(backend)
+  if [[ "$n8n_backup_mode" == enabled ]]; then
+    database_clients+=(n8n)
+  fi
   if [[ "$provider" == evolution ]]; then
     database_clients+=(evolution evolution-db-init)
   fi
@@ -137,7 +123,10 @@ if [[ "${RESTORE_DATABASES:-no}" == "yes" ]]; then
       printf 'nonempty\n'
     fi
   }
-  target_databases=("$app_database" "$n8n_database")
+  target_databases=("$app_database")
+  if [[ "$n8n_backup_mode" == enabled ]]; then
+    target_databases+=("$n8n_database")
+  fi
   if [[ "$provider" == evolution ]]; then
     target_databases+=("$evolution_database")
   fi
@@ -174,7 +163,9 @@ if [[ "${RESTORE_DATABASES:-no}" == "yes" ]]; then
       'pg_restore --no-owner --no-acl -U "$POSTGRES_USER" -d "$1" -' sh "$database" < "$dump"
   }
   restore_database "$app_database" "$root/application.dump"
-  restore_database "$n8n_database" "$root/n8n.dump"
+  if [[ "$n8n_backup_mode" == enabled ]]; then
+    restore_database "$n8n_database" "$root/n8n.dump"
+  fi
   if [[ "$provider" == evolution ]]; then
     restore_database "$evolution_database" "$root/evolution.dump"
   fi

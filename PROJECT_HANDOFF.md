@@ -1,10 +1,10 @@
 # WhatsApp IP Agent — Project Handoff
 
 **Document purpose:** Living, durable context for any agent taking over this repository.
-**Last updated:** 2026-10-20
+**Last updated:** 2026-10-28
 **Repository:** `0xyusufz/whatsapp-ip-agent`
 **Current branch:** `main`
-**Current local HEAD:** `180972dc5edcf78e74f0876bb2274356468ced0b` (`Document and harden staging backup verification`)
+**Current local HEAD:** `c3021bb` (abbreviated; `Document Mac staging backup automation status`)
 **Upstream tracking:** Live remote tracking state and push status are UNKNOWN; do not infer them from local HEAD.
 
 > This document describes the current repository and working-tree state. It is not permission to commit, push, deploy, modify production, or alter the database.
@@ -55,23 +55,65 @@ The most important current product rule is:
 
 ## 2. Exact Git state
 
-Git state at the start of the Mac backup automation implementation:
+Current Git snapshot, checked read-only on 2026-10-28:
 
 ```text
 branch: main
-HEAD: 180972dc5edcf78e74f0876bb2274356468ced0 (Document and harden staging backup verification)
-working tree: four pre-existing untracked zero-byte files under backend/; no tracked modifications
-staged changes: none
-upstream tracking: user-reported pushed/up-to-date at task start; no Git remote action authorized
+HEAD: c3021bb (Document Mac staging backup automation status; abbreviated hash)
+tracking status: main...origin/main [ahead 1]
+staged changes: none shown by git status --short
+working tree: modified retention source/schema/tests, continuity/reset/suite tests, backup docs/scripts, and handoff docs; untracked retention files/migration/tracker, backup files, and four unusual backend paths
+remote push status: not checked; do not infer
 ```
 
-AUD-012 is committed at `7bd049e5c1fe0e5faf78beff81e7c226013f7953`;
-AUD-013 is committed at `efc753713cc353b8ee6005681700a13217bb14b0`.
-Simulator-removal and Lead-detail Quick Actions changes described in older
-handoff snapshots are not present in the current tracked diff at this HEAD.
-The four untracked backend paths listed in §23 are pre-existing zero-byte
-files and are not part of the backup milestone. During the current Mac
-automation task, do not open, read, modify, stage, or delete them.
+The exact live paths are available from the `git status --short` output in the
+2026-10-28 snapshot below; do not rely on older snapshots for working-tree
+contents:
+
+```text
+ M backend/src/db/repositories/conversationRepository.ts
+ M backend/src/maintenance/applicationDataRetentionCleanup.ts
+ M backend/src/maintenance/applicationDataRetentionPolicy.ts
+ M backend/src/maintenance/applicationDataRetentionReport.ts
+ M backend/src/prisma/schema.prisma
+ M backend/src/services/adminActivityService.ts
+ M backend/src/services/adminFollowUpService.ts
+ M backend/src/services/adminLeadService.ts
+ M backend/src/services/adminNoteService.ts
+ M backend/src/services/conversationService.ts
+ M backend/test/applicationDataRetentionCleanup.test.ts
+ M backend/test/applicationDataRetentionReport.test.ts
+ M backend/test/continuity.test.ts
+ M backend/test/resetTestDatabase.ts
+ M backend/test/testSuites.ts
+ M docs/BACKUP_MASTER_PROJECT_STATUS.md
+ M docs/backup-restore.md
+ M docs/handoff/TESTING_AND_VALIDATION.md
+ M docs/vps-phase10-pending.md
+ M ops/backup/backup.env.example
+ M ops/backup/backup.sh
+ M ops/backup/restore.sh
+ M ops/backup/verify-restore.sh
+?? RETENTION_IMPLEMENTATION_TRACKER.md
+?? backend/node
+?? backend/npm
+?? backend/src/db/repositories/applicationDataRetentionLedgerRepository.ts
+?? backend/src/db/repositories/retentionLockRepository.ts
+?? backend/src/maintenance/applicationDataRetentionStateMachine.ts
+?? backend/src/prisma/migrations/20261023195200_add_monthly_retention_foundations/
+?? backend/src/services/leadStatusTransition.ts
+?? backend/test/applicationDataRetentionPipeline.test.ts
+?? backend/test/applicationDataRetentionStateMachine.test.ts
+?? backend/tsx
+?? backend/whatsapp-ip-agent-backend@1.0.0
+?? docs/BACKUP_RETENTION_NEW_CHAT_HANDOFF.md
+?? ops/backup/backup-manifest.sh
+?? ops/backup/macos/
+?? ops/backup/test-backup-restore-manifest.sh
+```
+
+Preserve all modified and untracked files. Do not stage, commit, push, reset,
+stash, clean, revert, or delete anything without explicit authorization.
 
 ## 3. Recent committed history
 
@@ -826,6 +868,48 @@ Implemented in the repository:
 - a read-only application data-retention report with a strict 90-day UTC
   cutoff; it does not perform cleanup.
 
+### Optional 90-day application-data retention — PAUSED
+
+The product decision is to pause this optional feature and exclude it from the
+current client scope. Do not activate, schedule, or run retention reporting or
+cleanup. No actual retention deletion is authorized. Preserve
+all existing retention code, migration, tests, and uncommitted changes for
+future continuation. This pause is not a client-release safety approval.
+
+Earlier review found the report and dry-run cleanup scripts are not wired into
+application startup and found no active retention scheduler or email-report
+workflow. Some retention-related lock/schema changes are used by ordinary
+WhatsApp/CRM service operations, so omitting a migration or selectively
+removing code may break ordinary behavior. Exact client-release compatibility
+remains **UNVERIFIED**.
+
+The user reported that a backend read-only identity query against the existing
+local Compose stack returned database `whatsapp_agent`, role `n8n`, and
+PostgreSQL port `5432` inside Docker. The user also reported a successful
+single-transaction execution of the exact parameterized advisory-lock SQL in
+`backend/src/db/repositories/retentionLockRepository.ts` using Prisma
+`$executeRaw` and a unique test-only lock key: `PASS: advisory-lock SQL
+executed; result: 1`. No application records were inserted or deleted; no
+schema change or migration was performed. The transaction ended, releasing
+its transaction-scoped lock. This did not test contention using a second
+connection. These are user-reported checks, not checks rerun for this
+documentation update.
+
+Earlier focused retention tests were reported as 47 passing (pipeline 23,
+report 10, cleanup 8, state machine 6); they were not rerun during the
+advisory-lock check or this handoff. A prior local inspection reportedly found
+the retention migration applied to the local database; this is not current
+verification and does not establish any remote client/production database
+state. Monthly scheduling, email, recovery, lock contention, and release
+compatibility remain unverified.
+
+Resume by reading `RETENTION_IMPLEMENTATION_TRACKER.md` and this handoff,
+checking live Git status/diffs, and mapping every retention schema/migration
+dependency and ordinary WhatsApp/CRM service call site before proposing any
+release-scope change. Keep using only the existing local Docker Compose stack
+and existing `whatsapp_agent` database; do not create another database or
+change its configuration. Keep backup automation work separate.
+
 Completed staging evidence:
 
 - Manual staging backup on 2026-10-20 created snapshot `32f4f867` in the
@@ -862,8 +946,8 @@ Pending operational work:
 - confirmation that an overnight scheduled backup has completed successfully;
 - monitor the registered Mac jobs and alert delivery; the Mac must be powered
   on and able to run the jobs, and sleep may delay execution;
-- monthly report scheduling; the 90-day application-data report remains
-  report-only and does not authorize live database cleanup;
+- the optional 90-day monthly application-data retention feature is paused
+  and excluded from current client scope; do not activate, schedule, or run it;
 - development-credential rotation;
 - VPS provisioning/hardening, production environment/secrets, and final
   production health verification;
@@ -876,11 +960,12 @@ earlier `344783dd` manifest failure, are recorded above and in
 fresh-host recovery, client-VPS state, a successful overnight scheduled run,
 R2 lifecycle behavior, or measured RPO/RTO. The approximately 24-hour-plus-
 duration RPO and four-hour initial RTO in `docs/backup-restore.md` are targets
-only. A manual retention candidate-counting command is report-only and rejects
-`--apply`; live database cleanup is not authorized. The report's strict
-90-day UTC cutoff remains report-only, and no record category is approved for
-deletion. Do not deploy to the client VPS until local acceptance criteria are
-complete and explicitly reviewed.
+only. Retention cleanup remains dry-run-only and deletion is not authorized.
+The optional 90-day feature is paused and excluded from current client scope;
+no retention schedule or email-report workflow was identified in the earlier
+review. Do not infer client-release safety from this pause. Do not deploy to
+the client VPS until local acceptance criteria are complete and explicitly
+reviewed.
 
 See:
 
@@ -968,6 +1053,11 @@ Never deploy unreviewed or uncommitted source. Deploy only the exact reviewed co
 
 ```text
 [x] Read this handoff and verify actual Git state before relying on its checkpoint.
+[ ] Retention is PAUSED and excluded from current client scope; preserve every existing retention and backup change.
+[ ] Before any retention release-scope decision, inspect the live diff and trace all retention schema/migration dependencies and ordinary WhatsApp/CRM service call sites.
+[ ] Do not activate, schedule, or run retention reporting or cleanup; no deletion is authorized.
+[ ] For any separately authorized DB work, use only the existing local Compose stack and existing whatsapp_agent database; do not create another database or change its configuration.
+[ ] Treat advisory-lock SQL success as single-transaction execution only; concurrent lock contention remains unverified.
 [ ] Review the uncommitted simulator-removal and Lead-detail Quick Actions diff.
 [x] AUD-013 is VERIFIED and committed at efc753713cc353b8ee6005681700a13217bb14b0; manual verification was user-confirmed, not an automated browser test.
 [ ] Continue AUD-014 review only against its tracker scope; blank mobile now concerns possible historical simulator Leads, whose data remains uninspected.
@@ -979,9 +1069,9 @@ Never deploy unreviewed or uncommitted source. Deploy only the exact reviewed co
 
 ## 23. Bottom line
 
-The local branch was `main` at `a7229eb8ad7037786dcdbc266c3af299ad036850` (`Update n8n notification tests and Docker configuration`) at the start of the earlier backup milestone documentation task. At that point the only tracked changes were `ops/backup/backup.sh` and `ops/backup/verify-restore.sh`; the master backup status document and four pre-existing zero-byte files under `backend/` were untracked, with no staged changes. The current verified manual staging backup and isolated restore result is snapshot `32f4f867`; the earlier `344783dd` manifest failure is recorded below. No client VPS deployment or full fresh-host disaster-recovery drill is claimed.
+The current Git snapshot is recorded in §2 and must be refreshed before work; older snapshots below are historical. The current verified manual staging backup and isolated restore result is snapshot `32f4f867`; the earlier `344783dd` manifest failure is recorded below. No client VPS deployment or full fresh-host disaster-recovery drill is claimed.
 
-The tracker records AUD-001 through AUD-009 as VERIFIED, AUD-011 as FIXED in commit `9db0089`, and AUD-012 as VERIFIED. AUD-007’s committed automated simulator regression verifies two completed enquiry Leads on one Conversation and CRM retrieval; it is not live WhatsApp evidence. AUD-008 BEST-EFFORT is documented and committed. AUD-010 remains OPEN and deferred because access to the actual production VPS is unavailable and the previously inspected machine was not confirmed as production. The production deployment path, successful production backups/restores, active backup schedule/pruning, and measured RPO/RTO remain UNKNOWN; the daily backup schedule and approximately 24-hour-plus-duration RPO and four-hour initial RTO are targets only. The retention report and manual candidate-counting command are report-only; the command rejects `--apply`, and monthly deletion is not scheduled. The report uses a strict 90-day UTC cutoff for review candidates; deletion criteria and recovery safeguards remain unresolved.
+The tracker records AUD-001 through AUD-009 as VERIFIED, AUD-011 as FIXED in commit `9db0089`, and AUD-012 as VERIFIED. AUD-007’s committed automated simulator regression verifies two completed enquiry Leads on one Conversation and CRM retrieval; it is not live WhatsApp evidence. AUD-008 BEST-EFFORT is documented and committed. AUD-010 remains OPEN and deferred because access to the actual production VPS is unavailable and the previously inspected machine was not confirmed as production. The production deployment path, successful production backups/restores, active backup schedule/pruning, and measured RPO/RTO remain UNKNOWN; the daily backup schedule and approximately 24-hour-plus-duration RPO and four-hour initial RTO are targets only. The optional 90-day application-data retention feature is PAUSED by decision and excluded from current client scope. Do not activate, schedule, run, or delete retention data. Its report/cleanup are dry-run/report-only; the ordinary-service dependencies and client-release compatibility remain unverified. Refer to the pause record above and `RETENTION_IMPLEMENTATION_TRACKER.md`.
 
 AUD-012 implemented the CRM activity/follow-up summaries and Lead-specific follow-up scheduling selection without schema changes. Dashboard date-range tests passed 19/19; `cd backend && npm test` passed 227 tests (0 failed, 0 skipped); backend build, Prisma validation, frontend TypeScript, frontend production build, and `git diff --check` passed. The frontend build emitted a non-fatal warning that Next.js ignored `/Users/mdyusuffatah/package-lock.json` because it is outside the repository. Targeted lint passed for changed frontend files other than the follow-up page; its two findings were verified in the starting revision. Manual browser UI acceptance is recorded as PASS based on the user's confirmation, distinct from automated tests. The explanatory Dashboard paragraph was removed at the user's request; calculations, filters, and cards were not changed. AUD-012 is VERIFIED and committed at `7bd049e5c1fe0e5faf78beff81e7c226013f7953`. AUD-013 was later implemented and committed at `efc753713cc353b8ee6005681700a13217bb14b0`; its verification is recorded below. Live push status remains UNKNOWN.
 
@@ -998,6 +1088,25 @@ were tested in isolation, not through a real production backup failure. The
 Mac must be powered on to run the jobs, and sleep may delay execution.
 
 ## 24. Change log
+
+### 2026-10-28 — Paused application-data retention handoff
+
+- Recorded the product decision to pause optional 90-day retention, exclude it
+  from current client scope, keep it unscheduled/unrun, and authorize no
+  retention deletion. All existing work remains preserved.
+- Recorded user-reported local database identity and successful single-
+  transaction `$executeRaw` advisory-lock SQL execution. Explicitly noted
+  that no concurrent lock-contention check was performed and that no
+  application records or schema were changed by the test.
+- Recorded the earlier user-reported 47 focused unit-test passes as historical,
+  not rerun, and the earlier local migration inspection as not establishing
+  remote client/production migration state.
+- Updated the live Git snapshot and resume instructions. Retention-related
+  ordinary WhatsApp/CRM service and migration dependencies must be reviewed
+  together before any release-scope change. Backup work remains separate.
+- This documentation task does not establish client-release safety. No tests,
+  builds, database operations, migrations, or Docker operations were run; no
+  files were staged or committed.
 
 ### 2026-10-20 — Mac staging automation implementation (historical snapshot)
 
