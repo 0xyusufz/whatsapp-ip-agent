@@ -11,7 +11,7 @@ export const QUESTIONNAIRE: Record<string, QuestionDefinition> = {
       { id: '2', text: 'Trademark' },
       { id: '3', text: 'Design Registration' },
       { id: '4', text: 'Copyright' },
-      { id: '5', text: 'Not sure' }
+      { id: '5', text: 'Not sure – I need guidance' }
     ],
     nextState: (ans, data) => {
       const newFlowMapping: Record<string, 'patent' | 'trademark' | 'design' | 'copyright' | 'notsure'> = {
@@ -49,21 +49,21 @@ export const QUESTIONNAIRE: Record<string, QuestionDefinition> = {
     id: 'patent_type',
     text: "Q2. What best describes your invention?\n\n1. Pharmaceutical\n2. Biotechnology\n3. Chemical\n4. Healthcare Technology\n5. Engineering\n6. Software\n7. Agriculture\n8. Food Technology\n9. Other",
     type: 'choice',
-    options: [ {id:'1', text:''}, {id:'2', text:''}, {id:'3', text:''}, {id:'4', text:''}, {id:'5', text:''}, {id:'6', text:''}, {id:'7', text:''}, {id:'8', text:''}, {id:'9', text:''} ],
+    options: [ {id:'1', text:'Pharmaceutical'}, {id:'2', text:'Biotechnology'}, {id:'3', text:'Chemical'}, {id:'4', text:'Healthcare Technology'}, {id:'5', text:'Engineering'}, {id:'6', text:'Software'}, {id:'7', text:'Agriculture'}, {id:'8', text:'Food Technology'}, {id:'9', text:'Other'} ],
     nextState: 'patent_stage'
   },
   patent_stage: {
     id: 'patent_stage',
     text: "Q3. What stage is your invention currently at?\n\n1. Idea/concept stage\n2. Research is ongoing\n3. Prototype developed\n4. Experimental results or data available\n5. Product or process already developed\n6. Patent has already been filed\n7. Patent application has received an examination objection\n8. Other",
     type: 'choice',
-    options: [ {id:'1', text:''}, {id:'2', text:''}, {id:'3', text:''}, {id:'4', text:''}, {id:'5', text:''}, {id:'6', text:''}, {id:'7', text:''}, {id:'8', text:''} ],
+    options: [ {id:'1', text:'Idea/concept stage'}, {id:'2', text:'Research is ongoing'}, {id:'3', text:'Prototype developed'}, {id:'4', text:'Experimental results or data available'}, {id:'5', text:'Product or process already developed'}, {id:'6', text:'Patent has already been filed'}, {id:'7', text:'Patent application has received an examination objection'}, {id:'8', text:'Other'} ],
     nextState: 'patent_service'
   },
   patent_service: {
     id: 'patent_service',
     text: "Q4. What service do you need?\n\n1. Patentability or Novelty Search\n2. Patent Drafting & Filing\n3. Provisional Patent Application\n4. Complete Patent Application\n5. Patent Examination Report Reply\n6. Patent Hearing or Office Action Response\n7. PCT or Foreign Patent Filing\n8. Freedom-to-Operate Search\n9. Other",
     type: 'choice',
-    options: [ {id:'1', text:''}, {id:'2', text:''}, {id:'3', text:''}, {id:'4', text:''}, {id:'5', text:''}, {id:'6', text:''}, {id:'7', text:''}, {id:'8', text:''}, {id:'9', text:''} ],
+    options: [ {id:'1', text:'Patentability or Novelty Search'}, {id:'2', text:'Patent Drafting & Filing'}, {id:'3', text:'Provisional Patent Application'}, {id:'4', text:'Complete Patent Application'}, {id:'5', text:'Patent Examination Report Reply'}, {id:'6', text:'Patent Hearing or Office Action Response'}, {id:'7', text:'PCT or Foreign Patent Filing'}, {id:'8', text:'Freedom-to-Operate Search'}, {id:'9', text:'Other'} ],
     nextState: 'patent_desc'
   },
   patent_desc: {
@@ -79,7 +79,7 @@ export const QUESTIONNAIRE: Record<string, QuestionDefinition> = {
     id: 'trademark_what',
     text: "Q2. What do you want to protect?\n\n1. Brand Name\n2. Company/Business Name\n3. Product Name\n4. Logo\n5. Tagline/Slogan\n6. Brand Name + Logo\n7. Other",
     type: 'choice',
-    options: [ {id:'1', text:''}, {id:'2', text:''}, {id:'3', text:''}, {id:'4', text:''}, {id:'5', text:''}, {id:'6', text:''}, {id:'7', text:''} ],
+    options: [ {id:'1', text:'Brand Name'}, {id:'2', text:'Company/Business Name'}, {id:'3', text:'Product Name'}, {id:'4', text:'Logo'}, {id:'5', text:'Tagline/Slogan'}, {id:'6', text:'Brand Name + Logo'}, {id:'7', text:'Other'} ],
     nextState: 'trademark_desc'
   },
   trademark_desc: {
@@ -92,14 +92,14 @@ export const QUESTIONNAIRE: Record<string, QuestionDefinition> = {
     id: 'trademark_usage',
     text: "Q4. Have you already started using the trademark?\n\n1. Yes, already in use\n2. No, proposed to be used\n3. Planning to launch soon\n4. Not sure",
     type: 'choice',
-    options: [ {id:'1', text:''}, {id:'2', text:''}, {id:'3', text:''}, {id:'4', text:''} ],
+    options: [ {id:'1', text:'Yes, already in use'}, {id:'2', text:'No, proposed to be used'}, {id:'3', text:'Planning to launch soon'}, {id:'4', text:'Not sure'} ],
     nextState: 'trademark_service'
   },
   trademark_service: {
     id: 'trademark_service',
     text: "Q5. What service do you need?\n\n1. Trademark Search\n2. Trademark Class Identification\n3. Trademark Application Filing\n4. Trademark Objection/Examination Reply\n5. Trademark Hearing\n6. Trademark Registration Assistance\n7. Trademark Renewal\n8. Other",
     type: 'choice',
-    options: [ {id:'1', text:''}, {id:'2', text:''}, {id:'3', text:''}, {id:'4', text:''}, {id:'5', text:''}, {id:'6', text:''}, {id:'7', text:''}, {id:'8', text:''} ],
+    options: [ {id:'1', text:'Trademark Search'}, {id:'2', text:'Trademark Class Identification'}, {id:'3', text:'Trademark Application Filing'}, {id:'4', text:'Trademark Objection/Examination Reply'}, {id:'5', text:'Trademark Hearing'}, {id:'6', text:'Trademark Registration Assistance'}, {id:'7', text:'Trademark Renewal'}, {id:'8', text:'Other'} ],
     nextState: 'trademark_class'
   },
   trademark_class: {
@@ -120,21 +120,21 @@ export const QUESTIONNAIRE: Record<string, QuestionDefinition> = {
     id: 'design_distinctive',
     text: "Q3. What aspect of the product is new or distinctive?\n\n1. Shape\n2. Configuration\n3. Pattern\n4. Ornamentation\n5. Combination of the above\n6. Not sure",
     type: 'choice',
-    options: [ {id:'1', text:''}, {id:'2', text:''}, {id:'3', text:''}, {id:'4', text:''}, {id:'5', text:''}, {id:'6', text:''} ],
+    options: [ {id:'1', text:'Shape'}, {id:'2', text:'Configuration'}, {id:'3', text:'Pattern'}, {id:'4', text:'Ornamentation'}, {id:'5', text:'Combination of the above'}, {id:'6', text:'Not sure'} ],
     nextState: 'design_disclosure'
   },
   design_disclosure: {
     id: 'design_disclosure',
     text: "Q4. Has the design already been publicly disclosed or launched?\n\n1. No, it has not been disclosed\n2. Yes, it has been disclosed\n3. Yes, it has been commercially launched",
     type: 'choice',
-    options: [ {id:'1', text:''}, {id:'2', text:''}, {id:'3', text:''} ],
+    options: [ {id:'1', text:'No, it has not been disclosed'}, {id:'2', text:'Yes, it has been disclosed'}, {id:'3', text:'Yes, it has been commercially launched'} ],
     nextState: 'design_assistance'
   },
   design_assistance: {
     id: 'design_assistance',
     text: "Q5. What assistance do you require?\n\n1. Design Registrability Assessment\n2. Design Search\n3. Design Application Filing\n4. Examination Objection Response\n5. Other / Need guidance",
     type: 'choice',
-    options: [ {id:'1', text:''}, {id:'2', text:''}, {id:'3', text:''}, {id:'4', text:''}, {id:'5', text:''} ],
+    options: [ {id:'1', text:'Design Registrability Assessment'}, {id:'2', text:'Design Search'}, {id:'3', text:'Design Application Filing'}, {id:'4', text:'Examination Objection Response'}, {id:'5', text:'Other / Need guidance'} ],
     nextState: 'shared_name'
   },
 
@@ -143,21 +143,21 @@ export const QUESTIONNAIRE: Record<string, QuestionDefinition> = {
     id: 'copyright_type',
     text: "Q2. What would you like to protect through copyright?\n\n1. Software\n2. Computer Program\n3. Website Content\n4. Literary Work like Book, Article or poster, poem etc.\n5. Educational Material\n6. Artwork\n7. Photography\n8. Music or Sound Recording\n9. Video or Film or Audiovisual Work\n10. Course or Training Material\n11. Other",
     type: 'choice',
-    options: [ {id:'1', text:''}, {id:'2', text:''}, {id:'3', text:''}, {id:'4', text:''}, {id:'5', text:''}, {id:'6', text:''}, {id:'7', text:''}, {id:'8', text:''}, {id:'9', text:''}, {id:'10', text:''}, {id:'11', text:''} ],
+    options: [ {id:'1', text:'Software'}, {id:'2', text:'Computer Program'}, {id:'3', text:'Website Content'}, {id:'4', text:'Literary Work like Book, Article or poster, poem etc.'}, {id:'5', text:'Educational Material'}, {id:'6', text:'Artwork'}, {id:'7', text:'Photography'}, {id:'8', text:'Music or Sound Recording'}, {id:'9', text:'Video or Film or Audiovisual Work'}, {id:'10', text:'Course or Training Material'}, {id:'11', text:'Other'} ],
     nextState: 'copyright_completion'
   },
   copyright_completion: {
     id: 'copyright_completion',
     text: "Q3. Is the work already completed?\n\n1. Yes, completed\n2. Partially completed\n3. Work is still in development",
     type: 'choice',
-    options: [ {id:'1', text:''}, {id:'2', text:''}, {id:'3', text:''} ],
+    options: [ {id:'1', text:'Yes, completed'}, {id:'2', text:'Partially completed'}, {id:'3', text:'Work is still in development'} ],
     nextState: 'copyright_assistance'
   },
   copyright_assistance: {
     id: 'copyright_assistance',
     text: "Q4. What assistance do you need?\n\n1. Copyright Registration\n2. Copyright Infringement Assistance\n3. Copyright Assignment / Licensing\n4. Other",
     type: 'choice',
-    options: [ {id:'1', text:''}, {id:'2', text:''}, {id:'3', text:''}, {id:'4', text:''} ],
+    options: [ {id:'1', text:'Copyright Registration'}, {id:'2', text:'Copyright Infringement Assistance'}, {id:'3', text:'Copyright Assignment / Licensing'}, {id:'4', text:'Other'} ],
     nextState: 'shared_name'
   },
 
@@ -178,7 +178,7 @@ export const QUESTIONNAIRE: Record<string, QuestionDefinition> = {
     id: 'shared_comm',
     text: "Preferred mode of communication:\n\n1. WhatsApp\n2. Phone Call (preferred date and time)\n3. Email\n4. Online Consultation (Share link https://calendar.app.google/jXkhimLKpYRjGpA38)",
     type: 'choice',
-    options: [ {id:'1', text:''}, {id:'2', text:''}, {id:'3', text:''}, {id:'4', text:''} ],
+    options: [ {id:'1', text:'WhatsApp'}, {id:'2', text:'Phone Call (preferred date and time)'}, {id:'3', text:'Email'}, {id:'4', text:'Online Consultation (Share link https://calendar.app.google/jXkhimLKpYRjGpA38)'} ],
     nextState: (ans) => {
       if (ans === '2') return 'shared_phone_time';
       return 'completed';

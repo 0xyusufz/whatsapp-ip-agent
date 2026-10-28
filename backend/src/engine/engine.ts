@@ -52,8 +52,13 @@ export const processMessage = (state: ConversationState, message: string): Trans
   }
 
   // 3. Validate and process answer
+  let answer = input;
   if (question.type === 'choice') {
-    const validOption = question.options?.find(o => o.id === input);
+    const normalizeOptionText = (value: string) => value.replace(/\s+/g, ' ').toLowerCase();
+    const validOption = question.options?.find(o => o.id === input) ??
+      question.options?.find(
+        o => !!o.text.trim() && normalizeOptionText(o.text.trim()) === normalizeOptionText(input)
+      );
     if (!validOption) {
       return {
         state: { ...state, currentQuestionId: qId },
@@ -62,6 +67,7 @@ export const processMessage = (state: ConversationState, message: string): Trans
         data: state.data
       };
     }
+    answer = validOption.id;
   } else if (question.type === 'text') {
     if (!input) {
       return {
@@ -74,11 +80,11 @@ export const processMessage = (state: ConversationState, message: string): Trans
   }
 
   // Store valid answer
-  const newData = { ...state.data, [qId]: input };
+  const newData = { ...state.data, [qId]: answer };
   
   // 4. Advance state
   const nextStateId = typeof question.nextState === 'function' 
-    ? question.nextState(input, newData) 
+    ? question.nextState(answer, newData)
     : question.nextState;
 
   if (nextStateId === 'completed') {

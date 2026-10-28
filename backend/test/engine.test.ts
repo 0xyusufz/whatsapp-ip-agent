@@ -70,6 +70,61 @@ describe('Questionnaire Engine', () => {
     assert.ok(res.response.includes('Invalid option'));
   });
 
+  test('Choice labels map to their existing option IDs', () => {
+    const state: ConversationState = {
+      currentQuestionId: 'patent_service',
+      data: {},
+      isCompleted: false
+    };
+
+    const other = processMessage(state, 'other');
+    assert.strictEqual(other.state.currentQuestionId, 'patent_desc');
+    assert.strictEqual(other.data.patent_service, '9');
+
+    const search = processMessage(state, 'Patentability or Novelty Search');
+    assert.strictEqual(search.state.currentQuestionId, 'patent_desc');
+    assert.strictEqual(search.data.patent_service, '1');
+  });
+
+  test('Choice label matching ignores case and collapses whitespace', () => {
+    const state: ConversationState = {
+      currentQuestionId: 'patent_service',
+      data: {},
+      isCompleted: false
+    };
+
+    const result = processMessage(state, '  PATENTABILITY   OR\n novelty search  ');
+    assert.strictEqual(result.state.currentQuestionId, 'patent_desc');
+    assert.strictEqual(result.data.patent_service, '1');
+  });
+
+  test('Numeric choice IDs continue to work unchanged', () => {
+    const state: ConversationState = {
+      currentQuestionId: 'patent_service',
+      data: {},
+      isCompleted: false
+    };
+
+    const result = processMessage(state, '1');
+    assert.strictEqual(result.state.currentQuestionId, 'patent_desc');
+    assert.strictEqual(result.data.patent_service, '1');
+  });
+
+  test('Unmatched, ambiguous, and irrelevant choice text remains invalid', () => {
+    const state: ConversationState = {
+      currentQuestionId: 'patent_service',
+      data: {},
+      isCompleted: false
+    };
+
+    for (const input of ["I don't know", 'I need guidance', 'Patent search or drafting', 'pizza']) {
+      const result = processMessage(state, input);
+      assert.strictEqual(result.state.currentQuestionId, 'patent_service', input);
+      assert.ok(result.response.includes('Invalid option'), input);
+      assert.strictEqual(result.data.patent_service, undefined, input);
+    }
+  });
+
   test('8. Patent flow reaches final details', () => {
     let s = processMessage(initialState(), '1'); // Patent
     s = processMessage(s.state, '1'); // type
