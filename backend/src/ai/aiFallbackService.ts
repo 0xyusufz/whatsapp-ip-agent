@@ -1,6 +1,6 @@
 import { AIInterpretation } from './types';
-import { aiProvider } from './aiProvider';
 import { QuestionOption } from '../engine/types';
+import { aiProvider, AuthorizeAIRequest } from './aiProvider';
 
 const CREDENTIAL_VALUE_PATTERN =
   /\b(?:password|passwd|api[-_ ]?key|secret|token)\b\s*(?:is|=|:|->)\s*\S+/i;
@@ -30,7 +30,8 @@ export class AIFallbackService {
   async interpretChoice(
     userMessage: string,
     questionText: string,
-    options: QuestionOption[] | undefined
+    options: QuestionOption[] | undefined,
+    authorizeRequest: AuthorizeAIRequest
   ): Promise<AIInterpretation | null> {
     if (!options || options.length === 0) {
       return null;
@@ -56,7 +57,7 @@ ${questionText}
 
 User said: "${truncatedMessage}"`;
 
-    const aiResult = await aiProvider.callModel(systemInstruction, prompt);
+    const aiResult = await aiProvider.callModel(systemInstruction, prompt, authorizeRequest);
 
     if (!aiResult) {
       return null;
@@ -64,13 +65,13 @@ User said: "${truncatedMessage}"`;
 
     // 1. Is it a valid object with required fields?
     if (typeof aiResult.optionId !== 'string' || typeof aiResult.confidence !== 'number') {
-      console.warn('[AI Fallback] Invalid structure returned by AI', aiResult);
+      console.warn('[AI Fallback] Provider response had an invalid structure.');
       return null;
     }
 
     // 2. Is confidence in range?
     if (aiResult.confidence < 0.0 || aiResult.confidence > 1.0) {
-      console.warn('[AI Fallback] Invalid confidence value', aiResult.confidence);
+      console.warn('[AI Fallback] Provider response had an invalid confidence value.');
       return null;
     }
 
@@ -82,7 +83,7 @@ User said: "${truncatedMessage}"`;
     // 4. Is the optionId actually in the valid options list?
     const isValidOption = options.some(o => o.id === aiResult.optionId);
     if (!isValidOption) {
-      console.warn(`[AI Fallback] Hallucinated or invalid optionId: ${aiResult.optionId}`);
+      console.warn('[AI Fallback] Provider response contained an invalid option.');
       return null;
     }
 

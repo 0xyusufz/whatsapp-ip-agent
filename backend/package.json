@@ -9,6 +9,7 @@
     "start": "node dist/server.js",
     "test": "npm run test:unit",
     "test:unit": "tsx test/runUnitTests.ts",
+    "test:ai-quota:redis": "tsx --test test/aiRequestQuota.redis.ts",
     "test:integration": "tsx test/runAll.ts",
     "test:all": "npm run test:unit && npm run test:integration",
     "retention:report": "node dist/scripts/reportApplicationDataRetention.js",

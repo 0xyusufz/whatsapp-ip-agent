@@ -2,14 +2,19 @@ import './testDatabaseGuard';
 import { after, afterEach, beforeEach, describe, mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import Fastify from 'fastify';
+import { PrismaClient } from '@prisma/client';
 import prisma from '../src/db/prisma';
 import {
   whatsappInboundMessageRepository
 } from '../src/db/repositories/whatsappInboundMessageRepository';
 import { conversationService } from '../src/services/conversationService';
+import { aiFallbackService } from '../src/ai/aiFallbackService';
+import { env } from '../src/config/env';
 import { WhatsappInboundProcessingService } from '../src/services/whatsappInboundProcessingService';
 import type { ClaimedWhatsappInboundMessage } from '../src/db/repositories/whatsappInboundMessageRepository';
 import type { WhatsAppProvider } from '../src/whatsapp/providers/types';
+import { whatsappDeliveryService } from '../src/services/whatsappDeliveryService';
+import { QUESTIONNAIRE } from '../src/engine/questions';
 
 const logger = Fastify({ logger: true }).log;
 const provider: WhatsAppProvider = {
@@ -252,4 +257,119 @@ describe('durable WhatsApp inbound processing', { concurrency: 1 }, () => {
       where: { messageId: 'inbound-unsupported' }
     })).status, 'COMPLETED');
   });
+});
+
+test('retries an inbound transaction after AI succeeds and invokes AI again', async t => {
+  const originalAIEnvironment = {
+    apiKey: env.AI_API_KEY,
+    provider: env.AI_PROVIDER,
+    model: env.AI_MODEL,
+    timeout: env.AI_TIMEOUT_MS
+  };
+  t.after(() => {
+    env.AI_API_KEY = originalAIEnvironment.apiKey;
+    env.AI_PROVIDER = originalAIEnvironment.provider;
+    env.AI_MODEL = originalAIEnvironment.model;
+    env.AI_TIMEOUT_MS = originalAIEnvironment.timeout;
+  });
+  env.AI_API_KEY = 'unit-test-only-api-key';
+  env.AI_PROVIDER = 'gemini';
+  env.AI_MODEL = undefined;
+  env.AI_TIMEOUT_MS = 5_000;
+
+  let transactionAttempts = 0;
+  let completionUpdates = 0;
+  const transaction = {
+    $queryRaw: async () => [{
+      status: 'PROCESSING',
+      attempts: transactionAttempts
+    }],
+    processedWhatsappMessage: {
+      updateMany: async () => {
+        completionUpdates += 1;
+        return { count: 1 };
+      }
+    }
+  };
+  t.mock.method(PrismaClient.prototype, '$transaction', async (
+    operation: (tx: any) => Promise<unknown>
+  ) => {
+    transactionAttempts += 1;
+    const result = await operation(transaction as any);
+    if (transactionAttempts === 1) {
+      throw new Error('simulated transaction commit failure');
+    }
+    return result;
+  });
+
+  const releasedAttempts: number[] = [];
+  t.mock.method(whatsappInboundMessageRepository, 'releaseForRetry', async (
+    _messageId: string,
+    attempts: number
+  ) => {
+    releasedAttempts.push(attempts);
+    return 'retry';
+  });
+
+  let providerCalls = 0;
+  t.mock.method(globalThis, 'fetch', async () => {
+    providerCalls += 1;
+    return new Response(JSON.stringify({
+      candidates: [{
+        content: {
+          parts: [{ text: '{"optionId":"1","confidence":0.99}' }]
+        }
+      }]
+    }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' }
+    });
+  });
+  const deliveryMock = t.mock.method(
+    whatsappDeliveryService,
+    'deliverByInboundMessageId',
+    async () => {}
+  );
+
+  let quotaAuthorizations = 0;
+  t.mock.method(conversationService, 'handleRecordedTextInTransaction', async (
+    _db,
+    _waId,
+    _messageId,
+    text
+  ) => {
+    const result = await aiFallbackService.interpretChoice(
+      text,
+      QUESTIONNAIRE.main_menu.text,
+      QUESTIONNAIRE.main_menu.options,
+      async () => {
+        quotaAuthorizations += 1;
+        return true;
+      }
+    );
+    assert.deepStrictEqual(result, { optionId: '1', confidence: 0.99 });
+    return [];
+  });
+
+  const worker = new WhatsappInboundProcessingService();
+  const firstAttempt: ClaimedWhatsappInboundMessage = {
+    messageId: 'inbound-ai-transaction-retry',
+    waId: 'inbound-ai-transaction-retry-user',
+    event: { type: 'text', text: 'I want a patent' },
+    attempts: 1,
+    leaseExpiresAt: new Date()
+  };
+
+  await worker.processClaim(firstAttempt);
+  assert.deepStrictEqual(releasedAttempts, [1]);
+  assert.strictEqual(providerCalls, 1);
+  assert.strictEqual(quotaAuthorizations, 1);
+
+  await worker.processClaim({ ...firstAttempt, attempts: 2 });
+  assert.deepStrictEqual(releasedAttempts, [1]);
+  assert.strictEqual(transactionAttempts, 2);
+  assert.strictEqual(completionUpdates, 2);
+  assert.strictEqual(providerCalls, 2);
+  assert.strictEqual(quotaAuthorizations, 2);
+  assert.strictEqual(deliveryMock.mock.callCount(), 1);
 });

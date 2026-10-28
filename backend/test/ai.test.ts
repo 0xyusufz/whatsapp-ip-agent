@@ -5,6 +5,7 @@ import { conversationService } from '../src/services/conversationService';
 import { aiFallbackService } from '../src/ai/aiFallbackService';
 import prisma from '../src/db/prisma';
 import { env } from '../src/config/env';
+import { aiRequestQuotaService } from '../src/services/aiRequestQuotaService';
 
 import { aiProvider } from '../src/ai/aiProvider';
 
@@ -12,6 +13,7 @@ test.describe('AI Fallback', () => {
   test.beforeEach(async () => {
     env.AI_API_KEY = 'test-api-key';
     env.AI_CONFIDENCE_THRESHOLD = 0.8;
+    test.mock.method(aiRequestQuotaService, 'consume', async () => true);
   });
 
   test.afterEach(() => {
@@ -377,7 +379,7 @@ test.describe('AI Fallback', () => {
     ];
 
     for (const input of blockedInputs) {
-      assert.strictEqual(await aiFallbackService.interpretChoice(input, 'Choose one', options), null);
+      assert.strictEqual(await aiFallbackService.interpretChoice(input, 'Choose one', options, async () => true), null);
     }
 
     assert.strictEqual(callModel.mock.callCount(), 0);
@@ -396,7 +398,7 @@ test.describe('AI Fallback', () => {
       'const choice = "1";',
       'service.port=3000'
     ]) {
-      assert.strictEqual(await aiFallbackService.interpretChoice(input, 'Choose one', options), null);
+      assert.strictEqual(await aiFallbackService.interpretChoice(input, 'Choose one', options, async () => true), null);
     }
 
     assert.strictEqual(callModel.mock.callCount(), 0);
@@ -410,7 +412,7 @@ test.describe('AI Fallback', () => {
     const options = [{ id: '1', text: 'Patent' }];
 
     for (const input of ['software', 'API integration', 'brand name', 'secret']) {
-      const result = await aiFallbackService.interpretChoice(input, 'Choose one', options);
+      const result = await aiFallbackService.interpretChoice(input, 'Choose one', options, async () => true);
       assert.deepStrictEqual(result, { optionId: '1', confidence: 0.99 });
     }
 
@@ -425,7 +427,7 @@ test.describe('AI Fallback', () => {
     const options = [{ id: '1', text: 'Patent' }];
     const input = 'x'.repeat(600);
 
-    await aiFallbackService.interpretChoice(input, 'Choose one', options);
+    await aiFallbackService.interpretChoice(input, 'Choose one', options, async () => true);
 
     const prompt = callModel.mock.calls[0].arguments[1] as string;
     assert.ok(prompt.includes(`User said: "${'x'.repeat(500)}"`));

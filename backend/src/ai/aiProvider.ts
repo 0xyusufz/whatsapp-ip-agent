@@ -1,6 +1,13 @@
 import { env } from '../config/env';
 
-async function callGemini(systemInstruction: string, prompt: string, apiKey: string): Promise<any | null> {
+export type AuthorizeAIRequest = () => Promise<boolean>;
+
+async function callGemini(
+  systemInstruction: string,
+  prompt: string,
+  apiKey: string,
+  authorizeRequest: AuthorizeAIRequest
+): Promise<any | null> {
   const model = env.AI_MODEL || 'gemini-3.5-flash-lite';
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
 
@@ -31,6 +38,7 @@ async function callGemini(systemInstruction: string, prompt: string, apiKey: str
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
+    if (!await authorizeRequest()) return null;
     let response = await fetch(url, {
       method: 'POST',
       headers: {
@@ -42,8 +50,10 @@ async function callGemini(systemInstruction: string, prompt: string, apiKey: str
     });
 
     if (response.status === 503) {
-      console.warn('[AI Provider] Received 503, retrying in 1s...');
+      await response.body?.cancel();
+      console.warn('[AI Provider] Gemini returned HTTP 503; retrying once.');
       await new Promise(resolve => setTimeout(resolve, 1000));
+      if (!await authorizeRequest()) return null;
 
       response = await fetch(url, {
         method: 'POST',
@@ -56,16 +66,9 @@ async function callGemini(systemInstruction: string, prompt: string, apiKey: str
       });
     }
 
-    clearTimeout(timeoutId);
-
     if (!response.ok) {
-      let errorBody = '';
-      try {
-        errorBody = await response.text();
-      } catch (e) {
-        errorBody = 'Could not read response body';
-      }
-      console.warn(`[AI Provider] API returned ${response.status}: ${response.statusText} | Error Body: ${errorBody}`);
+      await response.body?.cancel();
+      console.warn(`[AI Provider] Gemini request failed with HTTP ${response.status}.`);
       return null;
     }
 
@@ -73,24 +76,30 @@ async function callGemini(systemInstruction: string, prompt: string, apiKey: str
 
     const textResult = json?.candidates?.[0]?.content?.parts?.[0]?.text;
     if (!textResult) {
-      console.warn('[AI Provider] Response missing expected text content structure.');
+      console.warn('[AI Provider] Gemini response had an invalid structure.');
       return null;
     }
 
     const parsed = JSON.parse(textResult);
     return parsed;
   } catch (err: any) {
-    clearTimeout(timeoutId);
-    if (err.name === 'AbortError') {
+    if (err instanceof Error && err.name === 'AbortError') {
       console.warn(`[AI Provider] API request timed out after ${timeoutMs}ms.`);
     } else {
-      console.warn(`[AI Provider] Error calling API: ${err.message}`);
+      console.warn('[AI Provider] Gemini request failed.');
     }
     return null;
+  } finally {
+    clearTimeout(timeoutId);
   }
 }
 
-async function callGroq(systemInstruction: string, prompt: string, apiKey: string): Promise<any | null> {
+async function callGroq(
+  systemInstruction: string,
+  prompt: string,
+  apiKey: string,
+  authorizeRequest: AuthorizeAIRequest
+): Promise<any | null> {
   const model = env.AI_MODEL || 'openai/gpt-oss-20b';
   const url = `https://api.groq.com/openai/v1/chat/completions`;
 
@@ -123,6 +132,7 @@ async function callGroq(systemInstruction: string, prompt: string, apiKey: strin
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
+    if (!await authorizeRequest()) return null;
     const response = await fetch(url, {
       method: 'POST',
       headers: {
@@ -133,49 +143,47 @@ async function callGroq(systemInstruction: string, prompt: string, apiKey: strin
       signal: controller.signal
     });
 
-    clearTimeout(timeoutId);
-
     if (!response.ok) {
-      let errorBody = '';
-      try {
-        errorBody = await response.text();
-      } catch (e) {
-        errorBody = 'Could not read response body';
-      }
-      console.warn(`[AI Provider] Groq API returned ${response.status}: ${response.statusText} | Error Body: ${errorBody}`);
+      await response.body?.cancel();
+      console.warn(`[AI Provider] Groq request failed with HTTP ${response.status}.`);
       return null;
     }
 
     const json = await response.json();
     const textResult = json?.choices?.[0]?.message?.content;
     if (!textResult) {
-      console.warn('[AI Provider] Groq response missing expected content structure.');
+      console.warn('[AI Provider] Groq response had an invalid structure.');
       return null;
     }
 
     const parsed = JSON.parse(textResult);
     return parsed;
   } catch (err: any) {
-    clearTimeout(timeoutId);
-    if (err.name === 'AbortError') {
+    if (err instanceof Error && err.name === 'AbortError') {
       console.warn(`[AI Provider] Groq API request timed out after ${timeoutMs}ms.`);
     } else {
-      console.warn(`[AI Provider] Error calling Groq API: ${err.message}`);
+      console.warn('[AI Provider] Groq request failed.');
     }
     return null;
+  } finally {
+    clearTimeout(timeoutId);
   }
 }
 
 export const aiProvider = {
-  async callModel(systemInstruction: string, prompt: string): Promise<any | null> {
+  async callModel(
+    systemInstruction: string,
+    prompt: string,
+    authorizeRequest: AuthorizeAIRequest
+  ): Promise<any | null> {
     const apiKey = env.AI_API_KEY;
     if (!apiKey) {
       return null;
     }
     if (env.AI_PROVIDER === 'groq') {
-      return callGroq(systemInstruction, prompt, apiKey);
+      return callGroq(systemInstruction, prompt, apiKey, authorizeRequest);
     }
 
-    return callGemini(systemInstruction, prompt, apiKey);
+    return callGemini(systemInstruction, prompt, apiKey, authorizeRequest);
   }
 };

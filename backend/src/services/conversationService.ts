@@ -14,6 +14,7 @@ import { Prisma } from '@prisma/client';
 import prisma from '../db/prisma';
 import { whatsappOutboundMessageRepository } from '../db/repositories/whatsappOutboundMessageRepository';
 import { lockConversationRetentionGroup } from '../db/repositories/retentionLockRepository';
+import { aiRequestQuotaService } from './aiRequestQuotaService';
 
 const STALE_AFTER_MS = 24 * 60 * 60 * 1000;
 const CONTINUITY_META_KEY = '_conversationMeta';
@@ -342,7 +343,8 @@ export class ConversationService {
       const aiResult = await aiFallbackService.interpretChoice(
         message,
         currentQuestion.text,
-        currentQuestion.options
+        currentQuestion.options,
+        () => aiRequestQuotaService.consume(channel, externalUserId)
       );
 
       if (aiResult && aiResult.confidence >= env.AI_CONFIDENCE_THRESHOLD) {

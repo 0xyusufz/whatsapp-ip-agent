@@ -3,6 +3,7 @@ import path from 'node:path';
 
 export const UNIT_TEST_FILES = [
   'adminAuthHeaders.test.ts',
+  'aiRequestQuota.test.ts',
   'answerDecoder.test.ts',
   'applicationDataRetentionCleanup.test.ts',
   'applicationDataRetentionPipeline.test.ts',
