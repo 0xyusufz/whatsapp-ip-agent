@@ -6,6 +6,7 @@ import { buildApp } from '../src/app';
 import prisma from '../src/db/prisma';
 import { env } from '../src/config/env';
 import { authService } from '../src/services/authService';
+import { loginRateLimitService } from '../src/services/loginRateLimitService';
 import { getQuestionnaireProgress } from '../src/engine/questionnaireProgress';
 import { conversationService } from '../src/services/conversationService';
 import {
@@ -257,6 +258,31 @@ test.describe('Admin API', () => {
         payload: { username: 'admin_test', password: 'wrongpassword' }
       });
       assert.strictEqual(response.statusCode, 401);
+    }
+  });
+
+  test('1i. Redis failures fail open and keep login behavior available', async () => {
+    const originalIsBlocked = loginRateLimitService.isBlocked.bind(loginRateLimitService);
+    const originalRecordFailure = loginRateLimitService.recordFailure.bind(loginRateLimitService);
+    const originalClear = loginRateLimitService.clear.bind(loginRateLimitService);
+
+    try {
+      loginRateLimitService.isBlocked = async () => false;
+      loginRateLimitService.recordFailure = async () => { throw new Error('redis unavailable'); };
+      loginRateLimitService.clear = async () => undefined;
+
+      const response = await injectAdmin({
+        method: 'POST',
+        url: '/admin/login',
+        payload: { username: 'admin_test', password: 'wrongpassword' }
+      });
+
+      assert.strictEqual(response.statusCode, 401);
+      assert.deepStrictEqual(JSON.parse(response.payload), { error: 'Invalid credentials' });
+    } finally {
+      loginRateLimitService.isBlocked = originalIsBlocked;
+      loginRateLimitService.recordFailure = originalRecordFailure;
+      loginRateLimitService.clear = originalClear;
     }
   });
 

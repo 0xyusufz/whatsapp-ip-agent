@@ -2,6 +2,16 @@ import { classifyAdminSessionResponse } from './sessionStatus';
 
 const API_URL = (process.env.NEXT_PUBLIC_API_URL || '/api').replace(/\/$/, '');
 
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number
+  ) {
+    super(message);
+    this.name = 'ApiError';
+  }
+}
+
 export async function checkAdminSession() {
   try {
     const response = await fetch(`${API_URL}/admin/session`, {
@@ -29,7 +39,7 @@ export async function fetchApi(endpoint: string, options: RequestInit = {}) {
   });
 
   if (!res.ok) {
-    if (res.status === 401) {
+    if (res.status === 401 && normalizedEndpoint !== '/admin/login') {
       if (typeof window !== 'undefined') {
         window.location.replace('/login');
       }
@@ -48,7 +58,7 @@ export async function fetchApi(endpoint: string, options: RequestInit = {}) {
       ? (responseBody as { message?: unknown; error?: unknown }).message
         ?? (responseBody as { error?: unknown }).error
       : undefined;
-    throw new Error(typeof bodyMessage === 'string' ? bodyMessage : res.statusText);
+    throw new ApiError(typeof bodyMessage === 'string' ? bodyMessage : res.statusText, res.status);
   }
 
   return text ? JSON.parse(text) : {};

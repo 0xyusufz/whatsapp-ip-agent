@@ -20,6 +20,7 @@ import {
 } from '../services/adminFollowUpService';
 import { adminNoteService, MAX_NOTE_LENGTH } from '../services/adminNoteService';
 import { adminActivityService } from '../services/adminActivityService';
+import { loginRateLimitService, LOGIN_ATTEMPT_LIMIT, LOGIN_ATTEMPT_WINDOW_MS } from '../services/loginRateLimitService';
 
 const adminRoutes: FastifyPluginAsync = async (server: FastifyInstance) => {
   server.addHook('onSend', async (_request, reply, payload) => {
@@ -27,10 +28,6 @@ const adminRoutes: FastifyPluginAsync = async (server: FastifyInstance) => {
     reply.header('Pragma', 'no-cache');
     return payload;
   });
-
-  const failedLoginAttempts = new Map<string, number[]>();
-  const loginAttemptLimit = 5;
-  const loginAttemptWindowMs = 15 * 60 * 1000;
   const parseDate = (value: unknown): Date | undefined | null => {
     if (value === undefined) return undefined;
     if (typeof value !== 'string' || !value.trim()) return null;
@@ -60,15 +57,12 @@ const adminRoutes: FastifyPluginAsync = async (server: FastifyInstance) => {
 
   const rejectExcessiveLoginAttempts = async (request: FastifyRequest, reply: FastifyReply) => {
     const key = loginKey(request);
-    const cutoff = Date.now() - loginAttemptWindowMs;
-    const attempts = (failedLoginAttempts.get(key) ?? []).filter((timestamp) => timestamp > cutoff);
-    if (attempts.length >= loginAttemptLimit) {
-      failedLoginAttempts.set(key, attempts);
+    const blocked = await loginRateLimitService.isBlocked(key);
+    if (blocked) {
       return reply
         .status(429)
         .send(Object.assign(new Error('Too many login attempts'), { statusCode: 429 }));
     }
-    failedLoginAttempts.set(key, attempts);
   };
 
   // Public Login Route
@@ -90,14 +84,11 @@ const adminRoutes: FastifyPluginAsync = async (server: FastifyInstance) => {
     const isValid = await authService.validateLogin(username, password);
     if (!isValid) {
       const key = loginKey(request);
-      const cutoff = Date.now() - loginAttemptWindowMs;
-      const attempts = (failedLoginAttempts.get(key) ?? []).filter((timestamp) => timestamp > cutoff);
-      attempts.push(Date.now());
-      failedLoginAttempts.set(key, attempts);
+      await loginRateLimitService.recordFailure(key);
       return reply.status(401).send({ error: 'Invalid credentials' });
     }
 
-    failedLoginAttempts.delete(loginKey(request));
+    await loginRateLimitService.clear(loginKey(request));
     const token = await authService.createSession();
 
     reply.setCookie('auth_token', token, {

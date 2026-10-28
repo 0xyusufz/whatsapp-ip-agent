@@ -14,8 +14,9 @@ export default async function LoginPage() {
   }
   if (sessionStatus === 'unavailable') {
     return (
-      <main className="login-container">
-        <section className="login-form" role="alert">
+      <main className="login-page">
+        <section className="login-card login-unavailable" role="alert">
+          <p className="login-eyebrow">ADMINISTRATOR PORTAL</p>
           <h1>Authentication unavailable</h1>
           <p>We could not verify your session. Refresh this page when the authentication service is available.</p>
         </section>

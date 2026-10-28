@@ -26,7 +26,8 @@
     "dotenv": "^16.4.5",
     "fastify": "^4.26.2",
     "jsonwebtoken": "^9.0.3",
-    "prisma": "^6.19.3"
+    "prisma": "^6.19.3",
+    "redis": "^6.3.0"
   },
   "devDependencies": {
     "@types/bcryptjs": "^2.4.6",

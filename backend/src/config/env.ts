@@ -33,6 +33,7 @@ export const env = {
   N8N_WEBHOOK_URL: process.env.N8N_WEBHOOK_URL,
   N8N_WEBHOOK_SECRET: process.env.N8N_WEBHOOK_SECRET,
   N8N_TIMEOUT_MS: parseInt(process.env.N8N_TIMEOUT_MS || '5000', 10),
+  APP_REDIS_URL: process.env.APP_REDIS_URL ?? (process.env.NODE_ENV === 'test' ? undefined : 'redis://app-redis:6379/1'),
 
   // Phase 7: Admin Dashboard
   ADMIN_USERNAME: process.env.ADMIN_USERNAME as string,
