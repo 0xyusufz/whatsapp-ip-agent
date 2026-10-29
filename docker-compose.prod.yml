@@ -186,6 +186,8 @@ services:
       - ADMIN_USERNAME=${ADMIN_USERNAME:?ADMIN_USERNAME is required}
       - ADMIN_PASSWORD_HASH=${ADMIN_PASSWORD_HASH:?ADMIN_PASSWORD_HASH is required}
       - JWT_SECRET=${JWT_SECRET:?JWT_SECRET is required}
+      # Use the same configured address as Caddy.
+      - TRUSTED_PROXY_IP=${CADDY_IPV4_ADDRESS:?CADDY_IPV4_ADDRESS is required}
       - ADMIN_SESSION_TTL_SECONDS=${ADMIN_SESSION_TTL_SECONDS:-36000}
       - APP_REDIS_URL=${APP_REDIS_URL:-redis://app-redis:6379/1}
       - N8N_WEBHOOK_URL=${N8N_WEBHOOK_URL:-}
@@ -241,7 +243,8 @@ services:
       - caddy_data:/data
       - caddy_config:/config
     networks:
-      - whatsapp_agent_prod_network
+      whatsapp_agent_prod_network:
+        ipv4_address: ${CADDY_IPV4_ADDRESS:?CADDY_IPV4_ADDRESS is required}
     depends_on:
       frontend:
         condition: service_started
@@ -258,4 +261,5 @@ volumes:
 
 networks:
   whatsapp_agent_prod_network:
-    driver: bridge
+    external: true
+    name: ${DOCKER_NETWORK_NAME:?DOCKER_NETWORK_NAME is required}

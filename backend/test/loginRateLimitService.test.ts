@@ -1,9 +1,16 @@
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
+import { PrismaClient } from '@prisma/client';
+import { buildApp } from '../src/app';
+import { env } from '../src/config/env';
+import { authService } from '../src/services/authService';
 import {
+  loginRateLimitService,
   LoginRateLimitRedisClient,
   LoginRateLimitService
 } from '../src/services/loginRateLimitService';
+import { whatsappDeliveryService } from '../src/services/whatsappDeliveryService';
+import { whatsappInboundProcessingService } from '../src/services/whatsappInboundProcessingService';
 
 interface SortedSetState {
   scores: Map<string, number>;
@@ -206,4 +213,115 @@ test('separate limiter instances share counters through the same fake backing st
   assert.strictEqual(await secondLimiter.isBlocked('ip:user'), true);
   await secondLimiter.clear('ip:user');
   assert.strictEqual(await firstLimiter.isBlocked('ip:user'), false);
+});
+
+async function loginRateLimitKeyForPeer(
+  t: TestContext,
+  remoteAddress: string,
+  forwardedFor: string,
+  trustedProxyIp: string | undefined = '172.23.0.2'
+): Promise<{ blockedKey: string; recordedKey: string; blockChecks: number; failuresRecorded: number }> {
+  const originalTrustedProxyIp = env.TRUSTED_PROXY_IP;
+  const originalWhatsappConfig = {
+    phoneNumberId: env.WHATSAPP_PHONE_NUMBER_ID,
+    accessToken: env.WHATSAPP_ACCESS_TOKEN,
+    verifyToken: env.WHATSAPP_VERIFY_TOKEN,
+    appSecret: env.META_APP_SECRET,
+    evolutionUrl: env.EVOLUTION_API_URL,
+    evolutionKey: env.EVOLUTION_API_KEY,
+    evolutionInstance: env.EVOLUTION_INSTANCE,
+    evolutionSecret: env.EVOLUTION_WEBHOOK_SECRET
+  };
+  env.WHATSAPP_PHONE_NUMBER_ID = undefined;
+  env.WHATSAPP_ACCESS_TOKEN = undefined;
+  env.WHATSAPP_VERIFY_TOKEN = undefined;
+  env.META_APP_SECRET = undefined;
+  env.EVOLUTION_API_URL = undefined;
+  env.EVOLUTION_API_KEY = undefined;
+  env.EVOLUTION_INSTANCE = undefined;
+  env.EVOLUTION_WEBHOOK_SECRET = undefined;
+  env.TRUSTED_PROXY_IP = trustedProxyIp;
+  t.after(() => {
+    env.TRUSTED_PROXY_IP = originalTrustedProxyIp;
+    env.WHATSAPP_PHONE_NUMBER_ID = originalWhatsappConfig.phoneNumberId;
+    env.WHATSAPP_ACCESS_TOKEN = originalWhatsappConfig.accessToken;
+    env.WHATSAPP_VERIFY_TOKEN = originalWhatsappConfig.verifyToken;
+    env.META_APP_SECRET = originalWhatsappConfig.appSecret;
+    env.EVOLUTION_API_URL = originalWhatsappConfig.evolutionUrl;
+    env.EVOLUTION_API_KEY = originalWhatsappConfig.evolutionKey;
+    env.EVOLUTION_INSTANCE = originalWhatsappConfig.evolutionInstance;
+    env.EVOLUTION_WEBHOOK_SECRET = originalWhatsappConfig.evolutionSecret;
+  });
+
+  let blockedKey = '';
+  let recordedKey = '';
+  const isBlockedMock = t.mock.method(loginRateLimitService, 'isBlocked', async key => {
+    blockedKey = key;
+    return false;
+  });
+  const recordFailureMock = t.mock.method(loginRateLimitService, 'recordFailure', async key => {
+    recordedKey = key;
+  });
+  t.mock.method(authService, 'validateLogin', async () => false);
+  t.mock.method(PrismaClient.prototype, '$disconnect', async () => {});
+  t.mock.method(whatsappInboundProcessingService, 'stop', async () => {});
+  t.mock.method(whatsappDeliveryService, 'stop', async () => {});
+
+  const app = buildApp();
+  try {
+    const response = await app.inject({
+      method: 'POST',
+      url: '/admin/login',
+      remoteAddress,
+      headers: {
+        origin: env.CORS_ORIGIN,
+        'x-forwarded-for': forwardedFor
+      },
+      payload: { username: 'proxy-test-user', password: 'not-a-real-password' }
+    });
+    assert.strictEqual(response.statusCode, 401);
+  } finally {
+    await app.close();
+  }
+  return {
+    blockedKey,
+    recordedKey,
+    blockChecks: isBlockedMock.mock.callCount(),
+    failuresRecorded: recordFailureMock.mock.callCount()
+  };
+}
+
+test('uses forwarded client IP only when the peer is the designated Caddy proxy', async t => {
+  const result = await loginRateLimitKeyForPeer(
+    t,
+    '172.23.0.2',
+    '198.51.100.24'
+  );
+  assert.strictEqual(result.blockedKey, '198.51.100.24:proxy-test-user');
+  assert.strictEqual(result.recordedKey, '198.51.100.24:proxy-test-user');
+  assert.strictEqual(result.blockChecks, 1);
+  assert.strictEqual(result.failuresRecorded, 1);
+});
+
+test('ignores a spoofed forwarded IP from an untrusted peer', async t => {
+  const result = await loginRateLimitKeyForPeer(
+    t,
+    '172.23.0.6',
+    '198.51.100.24'
+  );
+  assert.strictEqual(result.blockedKey, '172.23.0.6:proxy-test-user');
+  assert.strictEqual(result.recordedKey, '172.23.0.6:proxy-test-user');
+  assert.strictEqual(result.blockChecks, 1);
+  assert.strictEqual(result.failuresRecorded, 1);
+});
+
+test('does not trust forwarded IP when no proxy is configured', async t => {
+  const result = await loginRateLimitKeyForPeer(
+    t,
+    '172.23.0.6',
+    '198.51.100.24',
+    undefined
+  );
+  assert.strictEqual(result.blockedKey, '172.23.0.6:proxy-test-user');
+  assert.strictEqual(result.recordedKey, '172.23.0.6:proxy-test-user');
 });

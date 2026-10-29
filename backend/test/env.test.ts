@@ -4,6 +4,7 @@ import {
   env,
   isWhatsappConfigured,
   parseAdminSessionTtlSeconds,
+  parseTrustedProxyIp,
   parseWhatsappProvider,
   validateProductionWhatsappConfig
 } from '../src/config/env';
@@ -54,6 +55,20 @@ test.describe('Application configuration', () => {
       () => parseAdminSessionTtlSeconds('2 hours'),
       /ADMIN_SESSION_TTL_SECONDS must be a positive integer/
     );
+  });
+
+  test('validates the optional trusted proxy IP', () => {
+    assert.strictEqual(parseTrustedProxyIp(undefined), undefined);
+    assert.strictEqual(parseTrustedProxyIp('   '), undefined);
+    assert.strictEqual(parseTrustedProxyIp(' 172.23.0.2 '), '172.23.0.2');
+    assert.strictEqual(parseTrustedProxyIp('2001:db8::1'), '2001:db8::1');
+
+    for (const invalid of ['not-an-ip', 'proxy.local', '172.23.0.0/16', '999.1.1.1']) {
+      assert.throws(
+        () => parseTrustedProxyIp(invalid),
+        /TRUSTED_PROXY_IP must be a single IPv4 or IPv6 address/
+      );
+    }
   });
 
   test('accepts explicit Meta provider', () => {

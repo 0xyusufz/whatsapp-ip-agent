@@ -1,4 +1,5 @@
 import dotenv from 'dotenv';
+import { isIP } from 'node:net';
 
 dotenv.config();
 
@@ -21,9 +22,19 @@ export function parseAdminSessionTtlSeconds(value: string | undefined): number {
   return ttl;
 }
 
+export function parseTrustedProxyIp(value: string | undefined): string | undefined {
+  const ip = value?.trim();
+  if (!ip) return undefined;
+  if (isIP(ip) === 0) {
+    throw new Error('TRUSTED_PROXY_IP must be a single IPv4 or IPv6 address');
+  }
+  return ip;
+}
+
 export const env = {
   PORT: parseInt(process.env.PORT || '3000', 10),
   HOST: process.env.HOST || '0.0.0.0',
+  TRUSTED_PROXY_IP: parseTrustedProxyIp(process.env.TRUSTED_PROXY_IP),
   DATABASE_URL: process.env.DATABASE_URL as string,
   AI_PROVIDER: process.env.AI_PROVIDER || 'gemini',
   AI_API_KEY: process.env.AI_API_KEY,

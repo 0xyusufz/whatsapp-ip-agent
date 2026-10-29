@@ -19,7 +19,23 @@ This file separates Compose declarations from the runtime state observed by read
 | `frontend` | `frontend/Dockerfile` | internal 3001 | `always`; depends on healthy backend |
 | `caddy` | `caddy:2-alpine` | host ports 80 and 443 | `caddy_data`, `caddy_config`; `always` |
 
-Named production volumes are `postgres_data`, `n8n_data`, `evolution_redis_data`, `caddy_data`, and `caddy_config`; services use bridge network `whatsapp_agent_prod_network`.
+Named production volumes are `postgres_data`, `n8n_data`, `evolution_redis_data`, `caddy_data`, and `caddy_config`; services attach to the external bridge network alias `whatsapp_agent_prod_network`, whose physical name is configured with `DOCKER_NETWORK_NAME`.
+
+The production Compose network is external. Before starting Compose, the named network in `DOCKER_NETWORK_NAME` must already exist, and its subnet must support the configured `CADDY_IPV4_ADDRESS`. Compose assigns that address to Caddy and passes the same value to the backend as `TRUSTED_PROXY_IP`; do not configure these separately.
+
+On a new VPS, first inspect existing Docker networks and host routes before selecting a subnet or Caddy address:
+
+```sh
+docker network ls
+docker network inspect <existing-network-name>
+for network_id in $(docker network ls -q); do
+  docker network inspect "$network_id" \
+    --format '{{.Name}} {{range .IPAM.Config}}{{.Subnet}} gateway={{.Gateway}} {{end}}'
+done
+ip -4 route
+```
+
+Compare candidate subnets against all existing Docker network IPAM ranges, host/VPS routes, and any routed VPN or private network ranges. Reuse an existing network only after confirming its name, subnet, gateway, and available addresses; do not recreate or re-IP it as part of this check. If a new external bridge is needed, choose an unused subnet and gateway only after that review, create the network before Compose, and reserve an unused host address within that subnet for Caddy. Do not use the subnet address, gateway, broadcast address, or any address already allocated/reserved. Set `DOCKER_NETWORK_NAME` to the exact external network name and `CADDY_IPV4_ADDRESS` to that reserved Caddy address in the production environment file.
 
 The local `docker-compose.yml` differs: it defines only PostgreSQL and n8n, maps PostgreSQL to `127.0.0.1:5433` and n8n to `5678`, and uses `postgres_data`, `n8n_data`, and `whatsapp_agent_network`.
 
@@ -29,6 +45,7 @@ The local `docker-compose.yml` differs: it defines only PostgreSQL and n8n, maps
 
 Only names are recorded. `.env.prod.example` includes:
 
+- Deployment networking: `DOCKER_NETWORK_NAME` (existing external network), `CADDY_IPV4_ADDRESS` (reserved Caddy address; also used as backend `TRUSTED_PROXY_IP`).
 - Core/database: `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`, `DATABASE_URL`, `CORS_ORIGIN`.
 - Admin: `ADMIN_USERNAME`, `ADMIN_PASSWORD_HASH`, `JWT_SECRET`, `ADMIN_SESSION_TTL_SECONDS`.
 - n8n: `N8N_ENCRYPTION_KEY`, `N8N_WEBHOOK_SECRET`, `N8N_WEBHOOK_URL_EXTERNAL`.
@@ -62,3 +79,4 @@ The user previously reported manually deploying/testing the page; that remains *
 - Do not run `backend-migrate`, `prisma migrate deploy`, or other migrations without explicit user authorization. `backend-migrate` directly runs `prisma migrate deploy`.
 - Do not inspect logs that could reveal secrets or customer records unless the user authorizes a narrowly scoped, redacted inspection.
 - Historical n8n stopped status in `PROJECT_HANDOFF.md` is not authoritative; the current snapshot above directly observed n8n exited.
+- Changing `DOCKER_NETWORK_NAME` or `CADDY_IPV4_ADDRESS` affects container network attachment/IP and backend proxy trust. Existing containers must be recreated for updated Compose configuration to take effect; do not run that operation without explicit authorization.

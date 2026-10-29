@@ -7,7 +7,7 @@ import cookie from '@fastify/cookie';
 import rateLimit from '@fastify/rate-limit';
 import adminRoutes from './routes/admin';
 import { whatsappRoutes } from './routes/whatsapp';
-import { isWhatsappConfigured } from './config/env';
+import { env, isWhatsappConfigured } from './config/env';
 import { createWhatsAppProvider } from './whatsapp/providers';
 import { whatsappDeliveryService } from './services/whatsappDeliveryService';
 import { whatsappInboundProcessingService } from './services/whatsappInboundProcessingService';
@@ -15,6 +15,7 @@ import { whatsappInboundProcessingService } from './services/whatsappInboundProc
 export function buildApp(): FastifyInstance {
   const app = Fastify({
     logger: true,
+    trustProxy: env.TRUSTED_PROXY_IP ?? false,
     ajv: {
       customOptions: {
         removeAdditional: false
