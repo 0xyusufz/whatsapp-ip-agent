@@ -5,6 +5,8 @@ import { getCustomDateBounds, getDashboardDateBounds } from '@/lib/dashboardDate
 import {
   getFollowUpsSanitizationRouteState,
   getSessionCheckResult,
+  isSettingsNavigationActive,
+  shouldShowAdminSettings,
   SessionCheckGeneration
 } from '../DashboardShell';
 import {
@@ -63,6 +65,15 @@ test('session check generations discard stale responses and invalidate logout or
 
   generations.invalidate();
   assert.strictEqual(generations.isCurrent(latestCheck), false);
+});
+
+test('Settings navigation is limited to administrators and active on nested Settings routes', () => {
+  assert.strictEqual(shouldShowAdminSettings('ADMIN'), true);
+  assert.strictEqual(shouldShowAdminSettings('CLIENT'), false);
+  assert.strictEqual(shouldShowAdminSettings(null), false);
+  assert.strictEqual(isSettingsNavigationActive('/dashboard/settings'), true);
+  assert.strictEqual(isSettingsNavigationActive('/dashboard/settings/profile'), true);
+  assert.strictEqual(isSettingsNavigationActive('/dashboard/settings-old'), false);
 });
 
 function makeFollowUp(

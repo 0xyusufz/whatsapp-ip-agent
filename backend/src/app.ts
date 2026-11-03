@@ -22,6 +22,7 @@ export function buildApp(): FastifyInstance {
       }
     }
   });
+  app.decorateRequest('authAccount', null);
 
   app.register(cors, {
     origin: process.env.CORS_ORIGIN || 'http://localhost:3001',

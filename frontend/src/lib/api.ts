@@ -2,6 +2,18 @@ import { classifyAdminSessionResponse } from './sessionStatus';
 
 const API_URL = (process.env.NEXT_PUBLIC_API_URL || '/api').replace(/\/$/, '');
 
+export type AuthenticatedAccountRole = 'ADMIN' | 'CLIENT';
+
+export interface AuthenticatedAccount {
+  id: string;
+  username: string;
+  role: AuthenticatedAccountRole;
+}
+
+export type AuthenticatedSession =
+  | { status: 'authenticated'; account: AuthenticatedAccount }
+  | { status: 'unauthenticated' | 'unavailable' };
+
 export class ApiError extends Error {
   constructor(
     message: string,
@@ -22,6 +34,48 @@ export async function checkAdminSession() {
     return classifyAdminSessionResponse(response.status);
   } catch {
     return 'unavailable' as const;
+  }
+}
+
+export async function fetchAuthenticatedSession(): Promise<AuthenticatedSession> {
+  try {
+    const response = await fetch(`${API_URL}/admin/session`, {
+      method: 'GET',
+      credentials: 'include',
+      cache: 'no-store'
+    });
+    const status = classifyAdminSessionResponse(response.status);
+    if (status !== 'authenticated') return { status };
+
+    const body: unknown = await response.json();
+    if (!body || typeof body !== 'object') return { status: 'unavailable' };
+    const session = body as {
+      authenticated?: unknown;
+      account?: { id?: unknown; username?: unknown; role?: unknown };
+    };
+    const account = session.account;
+    if (
+      session.authenticated !== true ||
+      !account ||
+      typeof account.id !== 'string' ||
+      account.id.length === 0 ||
+      typeof account.username !== 'string' ||
+      account.username.length === 0 ||
+      (account.role !== 'ADMIN' && account.role !== 'CLIENT')
+    ) {
+      return { status: 'unavailable' };
+    }
+
+    return {
+      status: 'authenticated',
+      account: {
+        id: account.id,
+        username: account.username,
+        role: account.role
+      }
+    };
+  } catch {
+    return { status: 'unavailable' };
   }
 }
 

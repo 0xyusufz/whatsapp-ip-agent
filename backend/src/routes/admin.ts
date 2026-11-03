@@ -1,7 +1,13 @@
 import { FastifyInstance, FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { env } from '../config/env';
 import { authService } from '../services/authService';
-import { verifyAuthCookie, verifyRequestOrigin } from '../middleware/auth';
+import { requireAdministrator, verifyAuthCookie, verifyRequestOrigin } from '../middleware/auth';
+import { AccountOperationError, accountService } from '../services/accountService';
+import {
+  listAccountSessionActivity,
+  listLoginActivity,
+  parseSessionClientDetails
+} from '../services/sessionActivityService';
 import {
   adminLeadService,
   LeadFilter,
@@ -20,7 +26,14 @@ import {
 } from '../services/adminFollowUpService';
 import { adminNoteService, MAX_NOTE_LENGTH } from '../services/adminNoteService';
 import { adminActivityService } from '../services/adminActivityService';
-import { loginRateLimitService, LOGIN_ATTEMPT_LIMIT, LOGIN_ATTEMPT_WINDOW_MS } from '../services/loginRateLimitService';
+import { loginRateLimitService } from '../services/loginRateLimitService';
+
+declare module 'fastify' {
+  interface FastifyRequest {
+    loginRateLimitKey?: string;
+    loginRateLimitReservationId?: string;
+  }
+}
 
 const adminRoutes: FastifyPluginAsync = async (server: FastifyInstance) => {
   server.addHook('onSend', async (_request, reply, payload) => {
@@ -52,16 +65,26 @@ const adminRoutes: FastifyPluginAsync = async (server: FastifyInstance) => {
 
   const loginKey = (request: FastifyRequest) => {
     const body = request.body as { username?: string } | undefined;
-    return `${request.ip}:${body?.username ?? ''}`;
+    const username = typeof body?.username === 'string'
+      ? body.username.trim().toLowerCase()
+      : '';
+    return `${request.ip}:${username}`;
   };
 
   const rejectExcessiveLoginAttempts = async (request: FastifyRequest, reply: FastifyReply) => {
     const key = loginKey(request);
-    const blocked = await loginRateLimitService.isBlocked(key);
-    if (blocked) {
-      return reply
-        .status(429)
-        .send(Object.assign(new Error('Too many login attempts'), { statusCode: 429 }));
+    try {
+      const reservationId = await loginRateLimitService.admitAttempt(key);
+      if (!reservationId) {
+        return reply
+          .status(429)
+          .send(Object.assign(new Error('Too many login attempts'), { statusCode: 429 }));
+      }
+      request.loginRateLimitKey = key;
+      request.loginRateLimitReservationId = reservationId;
+    } catch {
+      request.log.error('Login rate limiter is unavailable');
+      return reply.status(503).send({ error: 'Login is temporarily unavailable' });
     }
   };
 
@@ -81,15 +104,39 @@ const adminRoutes: FastifyPluginAsync = async (server: FastifyInstance) => {
   }, async (request, reply) => {
     const { username, password } = request.body as any;
 
-    const isValid = await authService.validateLogin(username, password);
-    if (!isValid) {
-      const key = loginKey(request);
-      await loginRateLimitService.recordFailure(key);
+    const login = await authService.validateLogin(username, password);
+    const key = request.loginRateLimitKey;
+    const reservationId = request.loginRateLimitReservationId;
+    if (!key || !reservationId) {
+      request.log.error('Login rate-limit reservation is missing');
+      return reply.status(503).send({ error: 'Login is temporarily unavailable' });
+    }
+
+    if (!login) {
+      try {
+        await loginRateLimitService.finalizeAttempt(key, reservationId, false);
+      } catch {
+        request.log.error('Unable to finalize failed login attempt');
+        return reply.status(503).send({ error: 'Login is temporarily unavailable' });
+      }
       return reply.status(401).send({ error: 'Invalid credentials' });
     }
 
-    await loginRateLimitService.clear(loginKey(request));
-    const token = await authService.createSession();
+    try {
+      await loginRateLimitService.finalizeAttempt(key, reservationId, true);
+    } catch {
+      request.log.error('Unable to finalize successful login attempt');
+      return reply.status(503).send({ error: 'Login is temporarily unavailable' });
+    }
+
+    const token = await authService.createSession(
+      login.account.id,
+      login.passwordHash,
+      parseSessionClientDetails(request.headers['user-agent'], request.ip)
+    );
+    if (!token) {
+      return reply.status(401).send({ error: 'Invalid credentials' });
+    }
 
     reply.setCookie('auth_token', token, {
       path: '/',
@@ -114,7 +161,18 @@ const adminRoutes: FastifyPluginAsync = async (server: FastifyInstance) => {
     protectedServer.addHook('preHandler', verifyRequestOrigin);
     protectedServer.addHook('preHandler', verifyAuthCookie);
 
-    protectedServer.get('/admin/session', async () => ({ authenticated: true }));
+    protectedServer.get('/admin/session', async (request, reply) => {
+      const account = request.authAccount;
+      if (!account) return reply.status(401).send({ error: 'Unauthorized' });
+      return {
+        authenticated: true,
+        account: {
+          id: account.id,
+          username: account.username,
+          role: account.role
+        }
+      };
+    });
 
     protectedServer.get('/admin/leads', async (request, reply) => {
       const query = request.query;
@@ -487,6 +545,232 @@ const adminRoutes: FastifyPluginAsync = async (server: FastifyInstance) => {
         dateTo: dates.dateTo?.toISOString()
       });
       return stats;
+    });
+
+    protectedServer.register(async (accountRoutes) => {
+      accountRoutes.addHook('preHandler', requireAdministrator);
+
+      accountRoutes.get('/admin/login-activity', async (request, reply) => {
+        const query = request.query as Record<string, unknown>;
+        const username = query.username;
+        const status = query.status;
+        const pageValue = query.page;
+        const limitValue = query.limit;
+        if (
+          (username !== undefined && (typeof username !== 'string' || username.length > 128)) ||
+          (status !== undefined && typeof status !== 'string')
+        ) {
+          return reply.status(400).send({ error: 'Invalid login activity filters' });
+        }
+
+        const validStatuses = [
+          'active',
+          'logged_out',
+          'expired',
+          'replaced',
+          'disabled',
+          'password_reset',
+          'revoked_unknown'
+        ];
+        if (typeof status === 'string' && !validStatuses.includes(status)) {
+          return reply.status(400).send({ error: 'Invalid login activity status' });
+        }
+
+        const range = parseDateRange({
+          dateFrom: query.dateFrom,
+          dateTo: query.dateTo
+        });
+        if ('error' in range) return reply.status(400).send({ error: range.error });
+
+        const parsePositiveInteger = (value: unknown, fallback: number, maximum: number) => {
+          if (value === undefined) return fallback;
+          if (typeof value !== 'string' || !/^[1-9]\d*$/.test(value)) return null;
+          const parsed = Number(value);
+          return Number.isSafeInteger(parsed) && parsed <= maximum ? parsed : null;
+        };
+        const page = parsePositiveInteger(pageValue, 1, 1000000);
+        const limit = parsePositiveInteger(limitValue, 50, 100);
+        if (page === null || limit === null) {
+          return reply.status(400).send({ error: 'Invalid pagination parameters' });
+        }
+
+        const dateToExclusive = range.dateTo
+          ? new Date(range.dateTo.getTime() + (/^\d{4}-\d{2}-\d{2}$/.test(String(query.dateTo)) ? 86400000 : 1))
+          : undefined;
+        const result = await listLoginActivity({
+          username: typeof username === 'string' ? username : undefined,
+          dateFrom: range.dateFrom ?? undefined,
+          dateToExclusive,
+          status: typeof status === 'string' ? status : undefined,
+          page,
+          limit
+        });
+        return result;
+      });
+
+      accountRoutes.get('/admin/accounts/:id/login-activity', async (request, reply) => {
+        const { id } = request.params as { id: string };
+        if (!id || id.length > 64) {
+          return reply.status(400).send({ error: 'Invalid account ID' });
+        }
+        const query = request.query as Record<string, unknown>;
+        const status = query.status;
+        if (status !== undefined && typeof status !== 'string') {
+          return reply.status(400).send({ error: 'Invalid login activity filters' });
+        }
+        const validStatuses = [
+          'active',
+          'logged_out',
+          'expired',
+          'replaced',
+          'disabled',
+          'password_reset',
+          'revoked_unknown'
+        ];
+        if (typeof status === 'string' && !validStatuses.includes(status)) {
+          return reply.status(400).send({ error: 'Invalid login activity status' });
+        }
+
+        const range = parseDateRange({
+          dateFrom: query.dateFrom,
+          dateTo: query.dateTo
+        });
+        if ('error' in range) return reply.status(400).send({ error: range.error });
+
+        const parsePositiveInteger = (value: unknown, fallback: number, maximum: number) => {
+          if (value === undefined) return fallback;
+          if (typeof value !== 'string' || !/^[1-9]\d*$/.test(value)) return null;
+          const parsed = Number(value);
+          return Number.isSafeInteger(parsed) && parsed <= maximum ? parsed : null;
+        };
+        const page = parsePositiveInteger(query.page, 1, 1000000);
+        const limit = parsePositiveInteger(query.limit, 50, 100);
+        if (page === null || limit === null) {
+          return reply.status(400).send({ error: 'Invalid pagination parameters' });
+        }
+
+        const dateToExclusive = range.dateTo
+          ? new Date(range.dateTo.getTime() + (/^\d{4}-\d{2}-\d{2}$/.test(String(query.dateTo)) ? 86400000 : 1))
+          : undefined;
+        const result = await listAccountSessionActivity(id, {
+          dateFrom: range.dateFrom ?? undefined,
+          dateToExclusive,
+          status: typeof status === 'string' ? status : undefined,
+          page,
+          limit
+        });
+        if (!result) return reply.status(404).send({ error: 'Account not found' });
+        return result;
+      });
+
+      accountRoutes.get('/admin/accounts', async () => ({
+        accounts: await accountService.listAccounts()
+      }));
+
+      accountRoutes.post('/admin/accounts', {
+        schema: {
+          body: {
+            type: 'object',
+            required: ['username', 'password'],
+            additionalProperties: false,
+            properties: {
+              username: { type: 'string', minLength: 1, maxLength: 128 },
+              password: { type: 'string', minLength: 1, maxLength: 72 }
+            }
+          }
+        }
+      }, async (request, reply) => {
+        const { username, password } = request.body as { username: string; password: string };
+        try {
+          const account = await accountService.createClient(username, password);
+          return reply.status(201).send({ account });
+        } catch (error) {
+          if (error instanceof AccountOperationError) {
+            return reply.status(error.statusCode).send({ error: error.message });
+          }
+          throw error;
+        }
+      });
+
+      accountRoutes.patch('/admin/accounts/:id', {
+        schema: {
+          params: {
+            type: 'object',
+            required: ['id'],
+            additionalProperties: false,
+            properties: { id: { type: 'string', minLength: 1, maxLength: 64 } }
+          },
+          body: {
+            type: 'object',
+            required: ['enabled'],
+            additionalProperties: false,
+            properties: { enabled: { type: 'boolean' } }
+          }
+        }
+      }, async (request, reply) => {
+        const { id } = request.params as { id: string };
+        const { enabled } = request.body as { enabled: boolean };
+        try {
+          const account = await accountService.setClientEnabled(id, enabled);
+          return { account };
+        } catch (error) {
+          if (error instanceof AccountOperationError) {
+            return reply.status(error.statusCode).send({ error: error.message });
+          }
+          throw error;
+        }
+      });
+
+      accountRoutes.delete('/admin/accounts/:id', {
+        schema: {
+          params: {
+            type: 'object',
+            required: ['id'],
+            additionalProperties: false,
+            properties: { id: { type: 'string', minLength: 1, maxLength: 64 } }
+          }
+        }
+      }, async (request, reply) => {
+        const { id } = request.params as { id: string };
+        try {
+          const account = await accountService.disableClient(id);
+          return { account };
+        } catch (error) {
+          if (error instanceof AccountOperationError) {
+            return reply.status(error.statusCode).send({ error: error.message });
+          }
+          throw error;
+        }
+      });
+
+      accountRoutes.post('/admin/accounts/:id/password', {
+        schema: {
+          params: {
+            type: 'object',
+            required: ['id'],
+            additionalProperties: false,
+            properties: { id: { type: 'string', minLength: 1, maxLength: 64 } }
+          },
+          body: {
+            type: 'object',
+            required: ['password'],
+            additionalProperties: false,
+            properties: { password: { type: 'string', minLength: 1, maxLength: 72 } }
+          }
+        }
+      }, async (request, reply) => {
+        const { id } = request.params as { id: string };
+        const { password } = request.body as { password: string };
+        try {
+          const account = await accountService.resetPassword(id, password);
+          return { account };
+        } catch (error) {
+          if (error instanceof AccountOperationError) {
+            return reply.status(error.statusCode).send({ error: error.message });
+          }
+          throw error;
+        }
+      });
     });
   });
 };

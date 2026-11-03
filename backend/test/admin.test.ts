@@ -2,10 +2,12 @@ import './testDatabaseGuard';
 import bcrypt from 'bcryptjs';
 import test from 'node:test';
 import assert from 'node:assert';
+import { Prisma } from '@prisma/client';
 import { buildApp } from '../src/app';
 import prisma from '../src/db/prisma';
 import { env } from '../src/config/env';
 import { authService } from '../src/services/authService';
+import { AccountOperationError, accountService } from '../src/services/accountService';
 import { loginRateLimitService } from '../src/services/loginRateLimitService';
 import { getQuestionnaireProgress } from '../src/engine/questionnaireProgress';
 import { conversationService } from '../src/services/conversationService';
@@ -33,7 +35,16 @@ test.describe('Admin API', () => {
     app = buildApp();
     await app.ready();
 
+    await prisma.adminSessionActivity.deleteMany();
     await prisma.adminSession.deleteMany();
+    await prisma.adminAccount.deleteMany();
+    await prisma.adminAccount.create({
+      data: {
+        username: 'admin_test',
+        passwordHash: env.ADMIN_PASSWORD_HASH,
+        role: 'ADMIN'
+      }
+    });
     await prisma.lead.deleteMany();
     await prisma.conversation.deleteMany();
 
@@ -57,6 +68,7 @@ test.describe('Admin API', () => {
   });
 
   test.afterEach(async () => {
+    await prisma.adminSessionActivity.deleteMany();
     await prisma.adminSession.deleteMany();
     await app.close();
   });
@@ -68,6 +80,17 @@ test.describe('Admin API', () => {
       payload: { username: 'admin_test', password: 'password123' }
     });
     return `auth_token=${response.cookies.find((item: any) => item.name === 'auth_token').value}`;
+  }
+
+  async function createClient(username = 'client_one', password = 'client-password-123') {
+    const response = await injectAdmin({
+      method: 'POST',
+      url: '/admin/accounts',
+      headers: { cookie: await getAuthenticatedCookie() },
+      payload: { username, password }
+    });
+    assert.strictEqual(response.statusCode, 201);
+    return response.json().account as { id: string; username: string; role: string; enabled: boolean };
   }
 
   test('1. POST /admin/login handles valid and invalid credentials', async () => {
@@ -96,7 +119,9 @@ test.describe('Admin API', () => {
     );
     assert.strictEqual(authCookie.maxAge, env.ADMIN_SESSION_TTL_SECONDS);
     const payload = authService.verifyToken(authCookie.value);
-    assert.strictEqual(payload.sub, 'admin');
+    const adminAccount = await prisma.adminAccount.findFirstOrThrow({ where: { username: 'admin_test' } });
+    assert.strictEqual(payload.sub, adminAccount.id);
+    assert.strictEqual(payload.role, undefined);
     assert.strictEqual(payload.exp! - payload.iat!, env.ADMIN_SESSION_TTL_SECONDS);
     cookie = `auth_token=${authCookie.value}`;
   });
@@ -153,14 +178,349 @@ test.describe('Admin API', () => {
       headers: { cookie: `auth_token=${token}` }
     });
     assert.strictEqual(authenticated.statusCode, 200);
-    assert.deepStrictEqual(authenticated.json(), { authenticated: true });
+    const session = authenticated.json();
+    const account = await prisma.adminAccount.findFirstOrThrow({ where: { username: 'admin_test' } });
+    assert.deepStrictEqual(session, {
+      authenticated: true,
+      account: {
+        id: account.id,
+        username: account.username,
+        role: account.role
+      }
+    });
+    assert.strictEqual('passwordHash' in session.account, false);
+    assert.strictEqual('sessionId' in session.account, false);
+  });
+
+  test('login activity is administrator-only and does not expose authentication secrets', async () => {
+    const client = await createClient('activity_client');
+    const login = await injectAdmin({
+      method: 'POST',
+      url: '/admin/login',
+      headers: {
+        'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36'
+      },
+      payload: { username: client.username, password: 'client-password-123' }
+    });
+    const clientToken = login.cookies.find((item: any) => item.name === 'auth_token').value;
+    const clientCookie = `auth_token=${clientToken}`;
+    const adminCookie = await getAuthenticatedCookie();
+    const activityResponse = await injectAdmin({
+      method: 'GET',
+      url: '/admin/login-activity?username=activity_client&status=active',
+      headers: { cookie: adminCookie }
+    });
+    assert.strictEqual(activityResponse.statusCode, 200);
+    const activity = activityResponse.json();
+    assert.strictEqual(activity.total, 1);
+    assert.strictEqual(activity.items[0].username, client.username);
+    assert.strictEqual(activity.items[0].status, 'active');
+    assert.strictEqual(activity.items[0].browser, 'Chrome');
+    assert.strictEqual(activity.items[0].lastActivityAt, null);
+    assert.strictEqual(JSON.stringify(activity).includes(clientToken), false);
+    assert.strictEqual(JSON.stringify(activity).includes('client-password-123'), false);
+
+    const clientRequest = await injectAdmin({
+      method: 'GET',
+      url: '/admin/login-activity',
+      headers: { cookie: clientCookie }
+    });
+    assert.strictEqual(clientRequest.statusCode, 403);
+  });
+
+  test('an expired session is rejected and its expiry is recorded once', async () => {
+    const login = await injectAdmin({
+      method: 'POST',
+      url: '/admin/login',
+      payload: { username: 'admin_test', password: 'password123' }
+    });
+    const token = login.cookies.find((item: any) => item.name === 'auth_token').value;
+    const sessionId = authService.verifyToken(token).sid as string;
+    await prisma.adminSession.update({
+      where: { id: sessionId },
+      data: { expiresAt: new Date(Date.now() - 1000) }
+    });
+
+    const expiredRequest = await injectAdmin({
+      method: 'GET',
+      url: '/admin/session',
+      headers: { cookie: `auth_token=${token}` }
+    });
+    assert.strictEqual(expiredRequest.statusCode, 401);
+    const expiredSession = await prisma.adminSession.findUniqueOrThrow({ where: { id: sessionId } });
+    assert.strictEqual(expiredSession.endReason, 'EXPIRED');
+    assert.strictEqual(
+      await prisma.adminSessionActivity.count({ where: { sessionId, event: 'EXPIRED' } }),
+      1
+    );
+  });
+
+  test('a second login revokes the first session for that account only', async () => {
+    const firstClient = await createClient('single_session_client');
+    const otherClient = await createClient('independent_client');
+    const login = async (username: string) => injectAdmin({
+      method: 'POST',
+      url: '/admin/login',
+      payload: { username, password: 'client-password-123' }
+    });
+    const firstLogin = await login(firstClient.username);
+    const firstToken = firstLogin.cookies.find((item: any) => item.name === 'auth_token').value;
+    const otherLogin = await login(otherClient.username);
+    const otherToken = otherLogin.cookies.find((item: any) => item.name === 'auth_token').value;
+    const secondLogin = await login(firstClient.username);
+    const secondToken = secondLogin.cookies.find((item: any) => item.name === 'auth_token').value;
+
+    const requestWithToken = (token: string) => injectAdmin({
+      method: 'GET',
+      url: '/admin/session',
+      headers: { cookie: `auth_token=${token}` }
+    });
+    assert.strictEqual((await requestWithToken(firstToken)).statusCode, 401);
+    assert.strictEqual((await requestWithToken(secondToken)).statusCode, 200);
+    assert.strictEqual((await requestWithToken(otherToken)).statusCode, 200);
+
+    const replacedSession = await prisma.adminSession.findFirstOrThrow({
+      where: { accountId: firstClient.id, endReason: 'REPLACED' }
+    });
+    const replacementEvent = await prisma.adminSessionActivity.findFirstOrThrow({
+      where: { sessionId: replacedSession.id }
+    });
+    assert.strictEqual(replacementEvent.event, 'REPLACED');
+    const independentSession = await prisma.adminSession.findFirstOrThrow({
+      where: { accountId: otherClient.id }
+    });
+    assert.strictEqual(independentSession.revokedAt, null);
+  });
+
+  test('account API normalizes unique usernames, fixes the CLIENT role, and blocks client management calls', async () => {
+    const client = await createClient(' Client.One ');
+    assert.strictEqual(client.username, 'client.one');
+    assert.strictEqual(client.role, 'CLIENT');
+    assert.strictEqual(client.enabled, true);
+    assert.strictEqual('passwordHash' in client, false);
+
+    const adminCookie = await getAuthenticatedCookie();
+    const duplicate = await injectAdmin({
+      method: 'POST',
+      url: '/admin/accounts',
+      headers: { cookie: adminCookie },
+      payload: { username: 'CLIENT.ONE', password: 'another-client-password' }
+    });
+    assert.strictEqual(duplicate.statusCode, 409);
+    await assert.rejects(
+      prisma.adminAccount.create({
+        data: {
+          username: 'CLIENT.ONE',
+          passwordHash: env.ADMIN_PASSWORD_HASH,
+          role: 'CLIENT'
+        }
+      }),
+      (error: unknown) =>
+        error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002'
+    );
+
+    const roleEscalation = await injectAdmin({
+      method: 'POST',
+      url: '/admin/accounts',
+      headers: { cookie: adminCookie },
+      payload: { username: 'escalation', password: 'client-password-123', role: 'ADMIN' }
+    });
+    assert.strictEqual(roleEscalation.statusCode, 400);
+    const updateRoleEscalation = await injectAdmin({
+      method: 'PATCH',
+      url: `/admin/accounts/${client.id}`,
+      headers: { cookie: adminCookie },
+      payload: { enabled: true, role: 'ADMIN' }
+    });
+    assert.strictEqual(updateRoleEscalation.statusCode, 400);
+
+    const clientLogin = await injectAdmin({
+      method: 'POST',
+      url: '/admin/login',
+      payload: { username: 'CLIENT.ONE', password: 'client-password-123' }
+    });
+    assert.strictEqual(clientLogin.statusCode, 200);
+    const clientToken = clientLogin.cookies.find((item: any) => item.name === 'auth_token').value;
+    assert.strictEqual(authService.verifyToken(clientToken).sub, client.id);
+
+    const normalDashboardApi = await injectAdmin({
+      method: 'GET',
+      url: '/admin/session',
+      headers: { cookie: `auth_token=${clientToken}` }
+    });
+    assert.strictEqual(normalDashboardApi.statusCode, 200);
+    const clientAccount = await prisma.adminAccount.findUnique({ where: { id: client.id } });
+    assert.ok(clientAccount);
+    const clientSession = await prisma.adminSession.findFirstOrThrow({
+      where: { accountId: client.id }
+    });
+    const mismatchedSubject = authService.generateToken('another-account-id', clientSession.id);
+    const mismatchedSession = await injectAdmin({
+      method: 'GET',
+      url: '/admin/session',
+      headers: { cookie: `auth_token=${mismatchedSubject}` }
+    });
+    assert.strictEqual(mismatchedSession.statusCode, 401);
+
+    for (const request of [
+      { method: 'GET', url: '/admin/accounts' },
+      { method: 'POST', url: '/admin/accounts', payload: { username: 'client_two', password: 'client-password-123' } },
+      { method: 'PATCH', url: `/admin/accounts/${client.id}`, payload: { enabled: false } },
+      { method: 'DELETE', url: `/admin/accounts/${client.id}` },
+      { method: 'GET', url: '/admin/login-activity' },
+      { method: 'POST', url: `/admin/accounts/${client.id}/password`, payload: { password: 'new-client-password' } }
+    ]) {
+      const response = await injectAdmin({
+        ...request,
+        headers: { cookie: `auth_token=${clientToken}` }
+      });
+      assert.strictEqual(response.statusCode, 403, `${request.method} ${request.url}`);
+    }
+  });
+
+  test('disabling a client prevents login and revokes existing sessions', async () => {
+    const client = await createClient();
+    const clientLogin = await injectAdmin({
+      method: 'POST',
+      url: '/admin/login',
+      payload: { username: client.username, password: 'client-password-123' }
+    });
+    const clientToken = clientLogin.cookies.find((item: any) => item.name === 'auth_token').value;
+    const adminCookie = await getAuthenticatedCookie();
+
+    const disabled = await injectAdmin({
+      method: 'PATCH',
+      url: `/admin/accounts/${client.id}`,
+      headers: { cookie: adminCookie },
+      payload: { enabled: false }
+    });
+    assert.strictEqual(disabled.statusCode, 200);
+    assert.strictEqual(disabled.json().account.enabled, false);
+
+    const existingSession = await injectAdmin({
+      method: 'GET',
+      url: '/admin/session',
+      headers: { cookie: `auth_token=${clientToken}` }
+    });
+    assert.strictEqual(existingSession.statusCode, 401);
+    const revokedSession = await prisma.adminSession.findFirstOrThrow({ where: { accountId: client.id } });
+    assert.strictEqual(revokedSession.endReason, 'ACCOUNT_DISABLED');
+    assert.strictEqual(
+      (await prisma.adminSessionActivity.findFirstOrThrow({ where: { sessionId: revokedSession.id } })).event,
+      'ACCOUNT_DISABLED'
+    );
+
+    const disabledLogin = await injectAdmin({
+      method: 'POST',
+      url: '/admin/login',
+      payload: { username: client.username, password: 'client-password-123' }
+    });
+    assert.strictEqual(disabledLogin.statusCode, 401);
+
+    const reenabled = await injectAdmin({
+      method: 'PATCH',
+      url: `/admin/accounts/${client.id}`,
+      headers: { cookie: adminCookie },
+      payload: { enabled: true }
+    });
+    assert.strictEqual(reenabled.statusCode, 200);
+
+    const removal = await injectAdmin({
+      method: 'DELETE',
+      url: `/admin/accounts/${client.id}`,
+      headers: { cookie: adminCookie }
+    });
+    assert.strictEqual(removal.statusCode, 200);
+    assert.strictEqual(removal.json().account.enabled, false);
+  });
+
+  test('resetting a client password revokes sessions and rejects the previous password', async () => {
+    const client = await createClient();
+    const otherClient = await createClient('client_two');
+    const clientLogin = await injectAdmin({
+      method: 'POST',
+      url: '/admin/login',
+      payload: { username: client.username, password: 'client-password-123' }
+    });
+    const clientToken = clientLogin.cookies.find((item: any) => item.name === 'auth_token').value;
+    const secondClientLogin = await injectAdmin({
+      method: 'POST',
+      url: '/admin/login',
+      payload: { username: client.username, password: 'client-password-123' }
+    });
+    const secondClientToken = secondClientLogin.cookies.find((item: any) => item.name === 'auth_token').value;
+    const otherClientLogin = await injectAdmin({
+      method: 'POST',
+      url: '/admin/login',
+      payload: { username: otherClient.username, password: 'client-password-123' }
+    });
+    const otherClientToken = otherClientLogin.cookies.find((item: any) => item.name === 'auth_token').value;
+
+    const reset = await injectAdmin({
+      method: 'POST',
+      url: `/admin/accounts/${client.id}/password`,
+      headers: { cookie: await getAuthenticatedCookie() },
+      payload: { password: 'client-password-456' }
+    });
+    assert.strictEqual(reset.statusCode, 200);
+    const resetSession = await prisma.adminSession.findFirstOrThrow({
+      where: { accountId: client.id, endReason: 'PASSWORD_RESET' }
+    });
+    assert.strictEqual(
+      (await prisma.adminSessionActivity.findFirstOrThrow({ where: { sessionId: resetSession.id } })).event,
+      'PASSWORD_RESET'
+    );
+
+    const oldSession = await injectAdmin({
+      method: 'GET',
+      url: '/admin/session',
+      headers: { cookie: `auth_token=${clientToken}` }
+    });
+    assert.strictEqual(oldSession.statusCode, 401);
+    const secondOldSession = await injectAdmin({
+      method: 'GET',
+      url: '/admin/session',
+      headers: { cookie: `auth_token=${secondClientToken}` }
+    });
+    assert.strictEqual(secondOldSession.statusCode, 401);
+    const otherAccountSession = await injectAdmin({
+      method: 'GET',
+      url: '/admin/session',
+      headers: { cookie: `auth_token=${otherClientToken}` }
+    });
+    assert.strictEqual(otherAccountSession.statusCode, 200);
+
+    const oldPassword = await injectAdmin({
+      method: 'POST',
+      url: '/admin/login',
+      payload: { username: client.username, password: 'client-password-123' }
+    });
+    assert.strictEqual(oldPassword.statusCode, 401);
+    const newPassword = await injectAdmin({
+      method: 'POST',
+      url: '/admin/login',
+      payload: { username: client.username, password: 'client-password-456' }
+    });
+    assert.strictEqual(newPassword.statusCode, 200);
+  });
+
+  test('the last active administrator cannot be disabled', async () => {
+    const admin = await prisma.adminAccount.findFirstOrThrow({ where: { username: 'admin_test' } });
+    await assert.rejects(
+      accountService.disable(admin.id),
+      (error: unknown) =>
+        error instanceof AccountOperationError &&
+        error.statusCode === 409 &&
+        /last active administrator/.test(error.message)
+    );
   });
 
   test('1f. An expired server-side session is rejected even with an unexpired JWT', async () => {
+    const admin = await prisma.adminAccount.findFirstOrThrow({ where: { username: 'admin_test' } });
     const session = await prisma.adminSession.create({
-      data: { expiresAt: new Date(Date.now() - 1_000) }
+      data: { accountId: admin.id, expiresAt: new Date(Date.now() - 1_000) }
     });
-    const token = authService.generateToken(session.id);
+    const token = authService.generateToken(admin.id, session.id);
     const response = await injectAdmin({
       method: 'GET',
       url: '/admin/session',
@@ -202,7 +562,7 @@ test.describe('Admin API', () => {
     const limitedResponse = await injectAdmin({
       method: 'POST',
       url: '/admin/login',
-      payload: { username: 'admin_test', password: 'wrongpassword' }
+      payload: { username: 'ADMIN_TEST', password: 'wrongpassword' }
     });
     assert.strictEqual(limitedResponse.statusCode, 429);
     assert.strictEqual(JSON.parse(limitedResponse.payload).statusCode, 429);
@@ -261,15 +621,11 @@ test.describe('Admin API', () => {
     }
   });
 
-  test('1i. Redis failures fail open and keep login behavior available', async () => {
-    const originalIsBlocked = loginRateLimitService.isBlocked.bind(loginRateLimitService);
-    const originalRecordFailure = loginRateLimitService.recordFailure.bind(loginRateLimitService);
-    const originalClear = loginRateLimitService.clear.bind(loginRateLimitService);
+  test('1i. Redis admission failures fail closed', async () => {
+    const originalAdmitAttempt = loginRateLimitService.admitAttempt.bind(loginRateLimitService);
 
     try {
-      loginRateLimitService.isBlocked = async () => false;
-      loginRateLimitService.recordFailure = async () => { throw new Error('redis unavailable'); };
-      loginRateLimitService.clear = async () => undefined;
+      loginRateLimitService.admitAttempt = async () => { throw new Error('redis unavailable'); };
 
       const response = await injectAdmin({
         method: 'POST',
@@ -277,12 +633,10 @@ test.describe('Admin API', () => {
         payload: { username: 'admin_test', password: 'wrongpassword' }
       });
 
-      assert.strictEqual(response.statusCode, 401);
-      assert.deepStrictEqual(JSON.parse(response.payload), { error: 'Invalid credentials' });
+      assert.strictEqual(response.statusCode, 503);
+      assert.deepStrictEqual(JSON.parse(response.payload), { error: 'Login is temporarily unavailable' });
     } finally {
-      loginRateLimitService.isBlocked = originalIsBlocked;
-      loginRateLimitService.recordFailure = originalRecordFailure;
-      loginRateLimitService.clear = originalClear;
+      loginRateLimitService.admitAttempt = originalAdmitAttempt;
     }
   });
 
@@ -1016,6 +1370,13 @@ test.describe('Admin API', () => {
     });
 
     assert.strictEqual(logoutRes.statusCode, 200);
+    const sessionId = authService.verifyToken(validCookie.slice('auth_token='.length), true).sid as string;
+    const endedSession = await prisma.adminSession.findUniqueOrThrow({ where: { id: sessionId } });
+    assert.strictEqual(endedSession.endReason, 'LOGOUT');
+    assert.strictEqual(
+      (await prisma.adminSessionActivity.findFirstOrThrow({ where: { sessionId } })).event,
+      'LOGOUT'
+    );
 
     // Fastify clearCookie sends Max-Age=0
     const authCookie = logoutRes.cookies.find((c: any) => c.name === 'auth_token');

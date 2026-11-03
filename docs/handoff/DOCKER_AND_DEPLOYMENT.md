@@ -55,6 +55,27 @@ Only names are recorded. `.env.prod.example` includes:
 
 Production Compose supplies empty defaults for WhatsApp provider credentials and selects a provider via `WHATSAPP_PROVIDER`; backend source enables the WhatsApp routes/workers only when the selected provider's full configuration is present. The actual environment values and source file are unknown.
 
+## Administrator and client accounts
+
+The backend authenticates accounts stored in PostgreSQL. `ADMIN_USERNAME` and `ADMIN_PASSWORD_HASH` remain required as inputs to the operator-only initial administrator provisioning command; they are not a login fallback after the account transition. The command reads the existing environment values at runtime, preserves the bcrypt hash as-is, prints no credential values, and refuses conflicting accounts:
+
+```sh
+cd backend
+npm run provision:admin
+```
+
+For the first transition, take and verify a database backup, inspect the live migration state, apply the reviewed additive migration using the approved deployment procedure, run `provision:admin`, and only then start the new backend. The migration invalidates existing ownerless admin sessions rather than assigning them to an account; all administrators and clients must sign in again. Do not assume the live database is at the repository migration head.
+
+The migration has a database transaction and creates a PostgreSQL unique index on `LOWER(username)`. A failed transaction should roll back its schema/data changes. Once committed, application-only rollback is not sufficient: the old backend cannot create account-owned sessions. Any rollback must be planned with a verified backup and a coordinated schema/application recovery; reverting the migration also discards newly created account records and sessions.
+
+## Session expiry and login activity
+
+The backend defaults `ADMIN_SESSION_TTL_SECONDS` to 36,000 seconds (10 hours) and accepts a positive integer runtime override. Expiry is an absolute lifetime: the session and JWT expiry are set at login, and authenticated requests do not extend them. Closing a browser does not notify the backend or end a session. The live production value is environment-specific and must be checked without exposing it.
+
+The Login Activity migration is additive. It records login and terminal lifecycle events (logout, expiry, replacement, account disablement, and password reset), associates them with account/session IDs, and stores the trusted request IP plus parsed browser/version, operating system, and approximate device type on the session. User-Agent data cannot establish a computer's actual hostname or unique physical identity. Raw User-Agent strings, cookies, tokens, and passwords are not stored. IP and device details are identifying data; the existing cleanup process does not automatically delete session or activity history, so this metadata will remain until an explicitly approved retention/deletion policy is implemented. No last-activity timestamp is tracked. Existing sessions receive a login event at their known creation time, but their earlier device details and revocation reason cannot be reconstructed.
+
+Expired sessions are recorded when an expired session is next presented to the backend or when an administrator requests Login Activity; the system has no scheduled expiry-event worker. The recorded expiry time is the configured expiry instant, while revocation is enforced on the detecting request. An active session shown in the page is not evidence of real-time online presence.
+
 ## Read-only runtime snapshot
 
 At approximately 2026-10-11 11:17 (+05:30), `docker ps` showed:

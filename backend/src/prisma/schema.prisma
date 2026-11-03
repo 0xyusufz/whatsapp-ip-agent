@@ -36,14 +36,82 @@ enum ActivityType {
   NOTE_DELETED
 }
 
-model AdminSession {
-  id        String    @id @default(uuid())
-  createdAt DateTime  @default(now()) @map("created_at")
-  expiresAt DateTime  @map("expires_at")
-  revokedAt DateTime? @map("revoked_at")
+enum AccountRole {
+  ADMIN
+  CLIENT
 
+  @@map("account_role")
+}
+
+enum SessionEndReason {
+  LOGOUT
+  EXPIRED
+  REPLACED
+  ACCOUNT_DISABLED
+  PASSWORD_RESET
+
+  @@map("session_end_reason")
+}
+
+enum SessionActivityType {
+  LOGIN
+  LOGOUT
+  EXPIRED
+  REPLACED
+  ACCOUNT_DISABLED
+  PASSWORD_RESET
+
+  @@map("session_activity_type")
+}
+
+model AdminAccount {
+  id           String        @id @default(uuid())
+  username     String        @db.VarChar(128)
+  passwordHash String        @map("password_hash")
+  role         AccountRole
+  enabled      Boolean       @default(true)
+  createdAt    DateTime      @default(now()) @map("created_at")
+  updatedAt    DateTime      @updatedAt @map("updated_at")
+  sessions     AdminSession[]
+  sessionActivities AdminSessionActivity[]
+
+  @@index([username])
+  @@map("admin_accounts")
+}
+
+model AdminSession {
+  id              String           @id @default(uuid())
+  accountId       String           @map("account_id")
+  account         AdminAccount     @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  createdAt       DateTime         @default(now()) @map("created_at")
+  expiresAt       DateTime         @map("expires_at")
+  revokedAt       DateTime?        @map("revoked_at")
+  endReason       SessionEndReason? @map("end_reason")
+  clientIp        String?          @db.VarChar(45) @map("client_ip")
+  browser         String?          @db.VarChar(128)
+  browserVersion  String?          @db.VarChar(64) @map("browser_version")
+  operatingSystem String?          @db.VarChar(128) @map("operating_system")
+  deviceType      String?          @db.VarChar(16) @map("device_type")
+  activities      AdminSessionActivity[]
+
+  @@index([accountId])
   @@index([expiresAt])
   @@map("admin_sessions")
+}
+
+model AdminSessionActivity {
+  id          String              @id @default(uuid())
+  accountId   String              @map("account_id")
+  account     AdminAccount        @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  sessionId   String?             @map("session_id")
+  session     AdminSession?       @relation(fields: [sessionId], references: [id], onDelete: SetNull)
+  event       SessionActivityType
+  occurredAt  DateTime            @default(now()) @map("occurred_at")
+
+  @@unique([sessionId, event])
+  @@index([accountId, occurredAt])
+  @@index([occurredAt])
+  @@map("admin_session_activities")
 }
 
 model Conversation {
