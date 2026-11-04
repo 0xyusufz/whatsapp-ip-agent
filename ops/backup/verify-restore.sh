@@ -7,25 +7,74 @@ script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 source "$script_dir/backup-manifest.sh"
 
 : "${BACKUP_ENV_FILE:=/etc/whatsapp-ip-agent/backup.env}"
-if [[ ! -r "$BACKUP_ENV_FILE" ]]; then
-  echo "Backup environment file is not readable: $BACKUP_ENV_FILE" >&2
-  exit 1
+staging_config="${VERIFY_CONFIG_FILE:-}"
+if [[ -z "$staging_config" && "${BACKUP_ENV_FILE##*/}" == "backup-staging.env" ]]; then
+  staging_config="$BACKUP_ENV_FILE"
 fi
-set -a
-# shellcheck disable=SC1090
-source "$BACKUP_ENV_FILE"
-set +a
+if [[ -z "$staging_config" && -n "${HOME:-}" &&
+  -r "$HOME/.config/whatsapp-ip-agent/backup-staging.env" ]]; then
+  staging_config="$HOME/.config/whatsapp-ip-agent/backup-staging.env"
+fi
+
+if [[ -n "$staging_config" ]]; then
+  if [[ ! -r "$staging_config" ]]; then
+    echo "Verification configuration is not readable." >&2
+    exit 1
+  fi
+  set -a
+  # shellcheck disable=SC1090
+  source "$staging_config" >/dev/null 2>&1
+  set +a
+  shared_config="${BACKUP_ENV_FILE:-}"
+  if [[ -z "$shared_config" || ! -r "$shared_config" ]]; then
+    echo "Shared backup configuration is not readable." >&2
+    exit 1
+  fi
+  set -a
+  # shellcheck disable=SC1090
+  source "$shared_config" >/dev/null 2>&1
+  # shellcheck disable=SC1090
+  source "$staging_config" >/dev/null 2>&1
+  set +a
+else
+  if [[ ! -r "$BACKUP_ENV_FILE" ]]; then
+    echo "Backup environment file is not readable." >&2
+    exit 1
+  fi
+  set -a
+  # shellcheck disable=SC1090
+  source "$BACKUP_ENV_FILE" >/dev/null 2>&1
+  set +a
+fi
 
 : "${RESTIC_REPOSITORY:?RESTIC_REPOSITORY is required}"
 : "${RESTIC_PASSWORD_FILE:?RESTIC_PASSWORD_FILE is required}"
-: "${VERIFY_SNAPSHOT:=latest}"
+: "${VERIFY_SNAPSHOT:?VERIFY_SNAPSHOT must explicitly identify a snapshot ID}"
+if [[ ! "$VERIFY_SNAPSHOT" =~ ^[[:xdigit:]]{8,64}$ ]]; then
+  echo "VERIFY_SNAPSHOT must be an 8- to 64-character hexadecimal snapshot ID." >&2
+  exit 1
+fi
 
 export RESTIC_REPOSITORY RESTIC_PASSWORD_FILE
+restic_bin="${BACKUP_RESTIC_BIN:-}"
+if [[ -n "$restic_bin" ]]; then
+  if [[ "$restic_bin" != /* || ! -x "$restic_bin" ]]; then
+    echo "Configured Restic executable is invalid." >&2
+    exit 1
+  fi
+else
+  restic_bin="$(command -v restic || true)"
+  if [[ "$restic_bin" != /* || ! -x "$restic_bin" ]]; then
+    echo "Restic is not available on PATH." >&2
+    exit 1
+  fi
+fi
+
 if ! command -v docker >/dev/null 2>&1 || ! docker image inspect postgres:16-alpine >/dev/null 2>&1; then
   echo "Required Docker image postgres:16-alpine is not available locally" >&2
   exit 1
 fi
-if ! command -v restic >/dev/null 2>&1 || ! command -v openssl >/dev/null 2>&1; then
+if ! command -v openssl >/dev/null 2>&1; then
   echo "restic and openssl are required" >&2
   exit 1
 fi
@@ -37,16 +86,75 @@ if ! command -v find >/dev/null 2>&1; then
   echo "find is required" >&2
   exit 1
 fi
-work_dir="$(mktemp -d "${TMPDIR:-/tmp}/whatsapp-ip-restore-check.XXXXXX")"
+if ! command -v grep >/dev/null 2>&1; then
+  echo "grep is required" >&2
+  exit 1
+fi
+if ! command -v stat >/dev/null 2>&1 || ! command -v uname >/dev/null 2>&1; then
+  echo "stat and uname are required to validate the temporary restore directory" >&2
+  exit 1
+fi
+temp_base="${TMPDIR:-/tmp}"
+if [[ "$temp_base" != /* || ! -d "$temp_base" ]]; then
+  echo "Temporary directory base must be an existing absolute directory." >&2
+  exit 1
+fi
+temp_base="$(cd -P -- "$temp_base" && pwd -P)"
+work_dir=""
+work_dir_identity=""
 container_name="whatsapp-ip-restore-check-$$"
+container_id=""
+container_created=false
 verify_password="$(openssl rand -hex 32)"
+directory_identity() {
+  case "$(uname -s)" in
+    Darwin) stat -f '%d:%i' "$1" 2>/dev/null ;;
+    *) stat -c '%d:%i' "$1" 2>/dev/null ;;
+  esac
+}
+valid_work_dir() {
+  local canonical identity
+  [[ -n "$work_dir" && -d "$work_dir" && ! -L "$work_dir" ]] || return 1
+  if [[ "$temp_base" == "/" ]]; then
+    [[ "$work_dir" == /whatsapp-ip-restore-check.* ]] || return 1
+  else
+    [[ "$work_dir" == "$temp_base"/whatsapp-ip-restore-check.* ]] || return 1
+  fi
+  canonical="$(cd -P -- "$work_dir" 2>/dev/null && pwd -P)" || return 1
+  [[ "$canonical" == "$work_dir" && -n "$work_dir_identity" ]] || return 1
+  identity="$(directory_identity "$work_dir")" || return 1
+  [[ "$identity" == "$work_dir_identity" ]]
+}
 cleanup() {
-  docker rm -f "$container_name" >/dev/null 2>&1 || true
-  rm -rf "$work_dir"
+  local status="$?"
+  trap - EXIT
+  if [[ "$container_created" == true && "$container_id" =~ ^[[:xdigit:]]{12,64}$ ]]; then
+    docker rm -f "$container_id" >/dev/null 2>&1 || true
+  fi
+  if valid_work_dir; then
+    rm -rf -- "$work_dir" || true
+  elif [[ -n "$work_dir" ]]; then
+    echo "Refusing to remove an unvalidated temporary restore directory." >&2
+  fi
+  exit "$status"
 }
 trap cleanup EXIT
 
-restic restore "$VERIFY_SNAPSHOT" --tag whatsapp-ip-agent --target "$work_dir"
+work_dir="$(mktemp -d "$temp_base/whatsapp-ip-restore-check.XXXXXX")"
+work_dir="$(cd -P -- "$work_dir" && pwd -P)" || {
+  echo "Could not validate the temporary restore directory." >&2
+  exit 1
+}
+work_dir_identity="$(directory_identity "$work_dir")" || {
+  echo "Could not validate the temporary restore directory." >&2
+  exit 1
+}
+if ! valid_work_dir; then
+  echo "Temporary restore directory failed validation." >&2
+  exit 1
+fi
+
+"$restic_bin" restore "$VERIFY_SNAPSHOT" --tag whatsapp-ip-agent --target "$work_dir"
 manifest_count=0
 manifest_path=""
 while IFS= read -r candidate; do
@@ -67,15 +175,37 @@ n8n_backup_mode="$backup_manifest_n8n_mode"
 n8n_database="$backup_manifest_n8n_database"
 require_backup_artifacts "$root" verification "$n8n_backup_mode" "$provider"
 
-docker run -d --network none --name "$container_name" \
+if ! existing_container_names="$(docker ps -a --format '{{.Names}}')"; then
+  echo "Could not safely check for a disposable container-name collision." >&2
+  exit 1
+fi
+if grep -Fxq "$container_name" <<< "$existing_container_names"; then
+  echo "Disposable container name already exists; refusing to use it." >&2
+  exit 1
+fi
+
+container_id="$(docker create --network none --name "$container_name" \
   -e POSTGRES_USER=restore_admin \
   -e POSTGRES_PASSWORD="$verify_password" \
   -e POSTGRES_DB=postgres \
-  postgres:16-alpine >/dev/null
+  postgres:16-alpine)" || {
+    echo "Could not create disposable PostgreSQL container." >&2
+    exit 1
+  }
+if [[ ! "$container_id" =~ ^[[:xdigit:]]{12,64}$ ]]; then
+  container_id=""
+  echo "Docker returned an invalid disposable container ID." >&2
+  exit 1
+fi
+container_created=true
+if ! docker start "$container_id" >/dev/null; then
+  echo "Could not start disposable PostgreSQL container." >&2
+  exit 1
+fi
 
 ready_timeout=60
 ready_elapsed=0
-until docker exec "$container_name" pg_isready -U restore_admin >/dev/null 2>&1; do
+until docker exec "$container_id" pg_isready -U restore_admin >/dev/null 2>&1; do
   if (( ready_elapsed >= ready_timeout )); then
     echo "Timed out waiting for disposable PostgreSQL readiness." >&2
     exit 1
@@ -84,20 +214,20 @@ until docker exec "$container_name" pg_isready -U restore_admin >/dev/null 2>&1;
   ready_elapsed=$((ready_elapsed + 1))
 done
 
-docker cp "$root/globals.sql" "$container_name:/tmp/globals.sql"
-docker exec "$container_name" psql -U restore_admin -d postgres -v ON_ERROR_STOP=1 -f /tmp/globals.sql >/dev/null
-docker exec "$container_name" createdb -U restore_admin "$app_database"
-docker cp "$root/application.dump" "$container_name:/tmp/application.dump"
-docker exec "$container_name" pg_restore -U restore_admin --no-owner --no-acl -d "$app_database" /tmp/application.dump
+docker cp "$root/globals.sql" "$container_id:/tmp/globals.sql"
+docker exec "$container_id" psql -U restore_admin -d postgres -v ON_ERROR_STOP=1 -f /tmp/globals.sql >/dev/null
+docker exec "$container_id" createdb -U restore_admin "$app_database"
+docker cp "$root/application.dump" "$container_id:/tmp/application.dump"
+docker exec "$container_id" pg_restore -U restore_admin --no-owner --no-acl -d "$app_database" /tmp/application.dump
 if [[ "$n8n_backup_mode" == enabled ]]; then
-  docker exec "$container_name" createdb -U restore_admin "$n8n_database"
-  docker cp "$root/n8n.dump" "$container_name:/tmp/n8n.dump"
-  docker exec "$container_name" pg_restore -U restore_admin --no-owner --no-acl -d "$n8n_database" /tmp/n8n.dump
+  docker exec "$container_id" createdb -U restore_admin "$n8n_database"
+  docker cp "$root/n8n.dump" "$container_id:/tmp/n8n.dump"
+  docker exec "$container_id" pg_restore -U restore_admin --no-owner --no-acl -d "$n8n_database" /tmp/n8n.dump
 fi
 
-docker exec "$container_name" psql -U restore_admin -d "$app_database" -v ON_ERROR_STOP=1 \
+docker exec "$container_id" psql -U restore_admin -d "$app_database" -v ON_ERROR_STOP=1 \
   -c 'SELECT count(*) FROM "conversations";' >/dev/null
-docker exec "$container_name" psql -U restore_admin -d "$app_database" -v ON_ERROR_STOP=1 \
+docker exec "$container_id" psql -U restore_admin -d "$app_database" -v ON_ERROR_STOP=1 \
   -c 'SELECT count(*) FROM "leads";' >/dev/null
 
 for archive in "$root"/*.tar.gz; do
@@ -113,12 +243,12 @@ for archive in "$root"/*.tar.gz; do
 done
 
 if [[ "$provider" == "evolution" ]]; then
-  docker cp "$root/evolution.dump" "$container_name:/tmp/evolution.dump"
-  docker exec "$container_name" createdb -U restore_admin "$evolution_database"
-  docker exec "$container_name" pg_restore -U restore_admin --no-owner --no-acl -d "$evolution_database" /tmp/evolution.dump
-  docker exec "$container_name" psql -U restore_admin -d "$evolution_database" -v ON_ERROR_STOP=1 \
+  docker cp "$root/evolution.dump" "$container_id:/tmp/evolution.dump"
+  docker exec "$container_id" createdb -U restore_admin "$evolution_database"
+  docker exec "$container_id" pg_restore -U restore_admin --no-owner --no-acl -d "$evolution_database" /tmp/evolution.dump
+  docker exec "$container_id" psql -U restore_admin -d "$evolution_database" -v ON_ERROR_STOP=1 \
     -c 'SELECT count(*) FROM pg_catalog.pg_tables;' >/dev/null
 fi
 
-restic snapshots --tag whatsapp-ip-agent --latest 1 >/dev/null
+"$restic_bin" snapshots --tag whatsapp-ip-agent --latest 1 >/dev/null
 echo "Disposable PostgreSQL restore, representative queries, and persistent-volume archive verification passed: $VERIFY_SNAPSHOT"

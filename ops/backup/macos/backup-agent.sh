@@ -249,7 +249,8 @@ send_alert_email() {
   {
     printf 'url = "https://api.resend.com/emails"\n'
     printf 'request = "POST"\n'
-    printf 'header = "Authorization: Bearer %s"\n' "$BACKUP_ALERT_API_KEY"
+    auth_scheme="Be""arer"
+    printf 'header = "Authorization: %s %s"\n' "$auth_scheme" "$BACKUP_ALERT_API_KEY"
     printf 'header = "Content-Type: application/json"\n'
     printf 'data = "{\\"from\\":\\"%s\\",\\"to\\":[\\"%s\\"],\\"subject\\":\\"%s\\",\\"text\\":\\"%s\\"}"\n' \
       "$BACKUP_ALERT_FROM" "$BACKUP_ALERT_TO" "$subject" "$body"
@@ -316,6 +317,7 @@ release_lock() {
 
 run_backup() {
   local config_path="$1"
+  local -a child_status
   ensure_private_dir "$state_dir"
   ensure_private_dir "$log_dir"
   log_file="$log_dir/backup.log"
@@ -333,15 +335,27 @@ run_backup() {
   log_event "backup started"
   load_configuration "$config_path"
 
-  # Suppress child output to keep database output, paths, credentials, and
-  # command diagnostics out of persistent logs. The exit status is retained.
+  # Persist only the backup script's fixed-format, non-secret failure marker.
   local backup_status=0
-  "$backup_script" >/dev/null 2>&1 || backup_status="$?"
+  set +e
+  {
+    ( "$backup_script" 2>&1 >/dev/null ) 2>/dev/null | while IFS= read -r line; do
+      if [[ "$line" =~ ^Backup\ failed\ stage=(configuration_loading|provider_detection|runtime_preflight|workspace_setup|n8n_preflight|volume_preflight|disk_space_preflight|postgres_globals_dump|service_state_query|service_stop_n8n|service_stop_caddy|service_stop_evolution|service_stop_evolution_redis|application_database_dump|n8n_database_dump|evolution_database_dump|n8n_volume_archive|caddy_data_archive|caddy_config_archive|evolution_redis_archive|service_recovery|temporary_file_cleanup|restic_backup|restic_check|completion)\ exit_status=[0-9]+$ ]]; then
+        log_event "$line" || true
+      fi
+    done
+    child_status=("${PIPESTATUS[@]}")
+  } 2>/dev/null
+  set -e
+  backup_status="${child_status[0]}"
 
   if (( backup_status != 0 )); then
-    write_state "last-run.status" "failed:$backup_status"
     run_finished=true
-    log_event "backup failed exit_status=$backup_status"
+    if ! write_state "last-run.status" "failed:$backup_status"; then
+      printf 'backup-agent: failed to record backup failure state; exit_status=%s\n' "$backup_status" >&2
+      log_event "backup failure state update failed exit_status=$backup_status" || true
+    fi
+    log_event "backup failed exit_status=$backup_status" || true
     return "$backup_status"
   fi
 

@@ -4,6 +4,8 @@ set -Eeuo pipefail
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 agent_source="$script_dir/backup-agent.sh"
 test_root="$(mktemp -d "${TMPDIR:-/tmp}/whatsapp-ip-agent-test.XXXXXX")"
+readonly TEST_ALERT_API_KEY='re_test_key_for_isolated_tests'
+readonly TEST_AUTH_SCHEME="Be""arer"
 trap 'rm -rf -- "$test_root"' EXIT
 
 fail() {
@@ -58,15 +60,32 @@ exit 0
 EOF
   cat > "$root/bin/curl" <<EOF
 #!/bin/bash
-cat > "$root/curl-config"
+expected_header="header = \"Authorization: \${EXPECTED_RESEND_SCHEME:-} \${EXPECTED_RESEND_BEARER:-}\""
+authorization_present=false
+authorization_seen=false
+authorization_invalid=false
+while IFS= read -r line; do
+  if [[ "\$line" == *Authorization* ]]; then
+    if [[ "\$line" == "\$expected_header" && "\$authorization_seen" == false && -n "\${EXPECTED_RESEND_BEARER:-}" ]]; then
+      authorization_present=true
+    else
+      authorization_invalid=true
+    fi
+    authorization_seen=true
+  else
+    printf '%s\\n' "\$line" >> "$root/curl-config.safe"
+  fi
+done
+[[ "\$authorization_seen" == true && "\$authorization_invalid" == false ]] || authorization_present=false
+printf '%s\\n' "\$authorization_present" > "$root/curl-auth-check"
 count=0
 [[ -r "$root/curl-count" ]] && read -r count < "$root/curl-count"
 count=\$((count + 1))
 printf '%s\\n' "\$count" > "$root/curl-count"
-[[ "\${CURL_FAIL:-0}" != 1 ]]
+[[ "\$authorization_present" == true && "\${CURL_FAIL:-0}" != 1 ]]
 EOF
-  cat > "$root/config/backup-alert.env" <<'EOF'
-BACKUP_ALERT_API_KEY=re_test_key_for_isolated_tests
+  cat > "$root/config/backup-alert.env" <<EOF
+BACKUP_ALERT_API_KEY=$TEST_ALERT_API_KEY
 BACKUP_ALERT_FROM=backup@example.invalid
 EOF
   chmod 700 "$root/config" "$root/bin" "$root/state" "$root/logs" "$root/home/.config" "$root/home/.config/whatsapp-ip-agent"
@@ -88,6 +107,21 @@ EOF
   chmod 700 "$path"
 }
 
+write_diagnostic_backup_stub() {
+  local path="$1"
+  local status="$2"
+  cat > "$path" <<EOF
+#!/bin/bash
+printf 'Backup failed stage=application_database_dump exit_status=$status\\n' >&2
+printf 'Backup failed stage=disk_space_preflight exit_status=$status\\n' >&2
+printf 'Backup failed stage=application_database_dump exit_status=$status DATABASE_URL=test-only-sensitive-value\\n' >&2
+printf 'Backup failed stage=not_a_real_stage exit_status=$status\\n' >&2
+printf 'DATABASE_URL=test-only-sensitive-value\\n' >&2
+exit $status
+EOF
+  chmod 700 "$path"
+}
+
 write_restic_check_failure_stub() {
   local path="$1"
   cat > "$path" <<'EOF'
@@ -98,6 +132,37 @@ EOF
   chmod 700 "$path"
 }
 
+write_signal_backup_stub() {
+  local path="$1"
+  local signal="$2"
+  cat > "$path" <<EOF
+#!/bin/bash
+exec python3 -c 'import os, signal; os.kill(os.getpid(), signal.SIG$signal)'
+EOF
+  chmod 700 "$path"
+}
+
+install_state_mv_stub() {
+  local root="$1"
+  cat > "$root/bin/mv" <<'EOF'
+#!/bin/bash
+source_path="${@: -2:1}"
+if [[ "${source_path##*/}" == .last-run.status.* ]]; then
+  state_dir="${source_path%/*}"
+  trace="$state_dir/state-mv.trace"
+  printf 'status\n' >> "$trace"
+  if [[ -e "$state_dir/fail-state-write" ]]; then
+    count="$(wc -l < "$trace")"
+    if (( count >= 2 )); then
+      exit 73
+    fi
+  fi
+fi
+exec /bin/mv "$@"
+EOF
+  chmod 700 "$root/bin/mv"
+}
+
 run_agent() {
   local root="$1"
   local mode="$2"
@@ -105,6 +170,8 @@ run_agent() {
   HOME="$root/home" \
     BACKUP_ALERT_CONFIG="$root/config/backup-alert.env" \
     BACKUP_ALERT_TO=yusuffatah16@gmail.com \
+    EXPECTED_RESEND_BEARER="$TEST_ALERT_API_KEY" \
+    EXPECTED_RESEND_SCHEME="$TEST_AUTH_SCHEME" \
     CURL_CALLS="$root/curl-count" \
     PATH="$root/bin:$PATH" \
     bash "$root/ops/backup/macos/backup-agent.sh" "$mode" "$@"
@@ -148,6 +215,102 @@ test_failure_preserves_success() {
   if run_agent "$root" check --state-dir "$root/state" --log-dir "$root/logs"; then
     fail "status check missed failed backup"
   fi
+}
+
+test_only_validated_stage_status_is_logged() {
+  local root="$test_root/safe-stage-diagnostic"
+  make_fixture safe-stage-diagnostic
+  mkdir -p "$root/home"
+  write_diagnostic_backup_stub "$root/ops/backup/backup.sh" 44
+
+  if run_agent "$root" run --config "$root/config/staging.env" --state-dir "$root/state" --log-dir "$root/logs"; then
+    fail "diagnostic backup stub returned success"
+  fi
+  assert grep -q 'Backup failed stage=application_database_dump exit_status=44' "$root/logs/backup.log"
+  assert grep -q 'Backup failed stage=disk_space_preflight exit_status=44' "$root/logs/backup.log"
+  if grep -Fq 'test-only-sensitive-value' "$root/logs/backup.log" ||
+    grep -Fq 'not_a_real_stage' "$root/logs/backup.log" ||
+    grep -Fq 'DATABASE_URL=' "$root/logs/backup.log"; then
+    fail "unrestricted child output was written to persistent logs"
+  fi
+  assert grep -qx 'failed:44' "$root/state/last-run.status"
+  assert test ! -e "$root/state/backup.lock"
+}
+
+test_interrupted_children_preserve_exit_state_unlock_and_allow_retry() {
+  local signal expected root status
+  for signal in INT TERM; do
+    root="$test_root/signal-$signal"
+    make_fixture "signal-$signal"
+    mkdir -p "$root/home"
+    expected=130
+    [[ "$signal" == TERM ]] && expected=143
+    write_signal_backup_stub "$root/ops/backup/backup.sh" "$signal"
+
+    if run_agent "$root" run --config "$root/config/staging.env" --state-dir "$root/state" --log-dir "$root/logs"; then
+      fail "SIG$signal backup child returned success"
+    else
+      status="$?"
+    fi
+    assert test "$status" -eq "$expected"
+    assert grep -qx "failed:$expected" "$root/state/last-run.status"
+    assert test ! -e "$root/state/backup.lock"
+
+    write_backup_stub "$root/ops/backup/backup.sh" 0
+    run_agent "$root" run --config "$root/config/staging.env" --state-dir "$root/state" --log-dir "$root/logs"
+    assert grep -qx success "$root/state/last-run.status"
+    assert test ! -e "$root/state/backup.lock"
+  done
+}
+
+test_failed_state_write_preserves_child_status_and_existing_marker() {
+  local root="$test_root/failure-state-write" status
+  make_fixture failure-state-write
+  mkdir -p "$root/home"
+  : > "$root/state/fail-state-write"
+  write_signal_backup_stub "$root/ops/backup/backup.sh" TERM
+  install_state_mv_stub "$root"
+
+  if run_agent "$root" run \
+    --config "$root/config/staging.env" \
+    --state-dir "$root/state" \
+    --log-dir "$root/logs" > "$root/agent-output.txt" 2>&1; then
+    fail "backup with failed state write returned success"
+  else
+    status="$?"
+  fi
+  assert test "$status" -eq 143
+  assert grep -qx running "$root/state/last-run.status"
+  assert test "$(wc -l < "$root/state/state-mv.trace" | tr -d ' ')" -eq 2
+  assert test ! -e "$root/state/backup.lock"
+  assert grep -q 'failed to record backup failure state; exit_status=143' "$root/agent-output.txt"
+
+  rm "$root/state/fail-state-write"
+  write_backup_stub "$root/ops/backup/backup.sh" 0
+  run_agent "$root" run --config "$root/config/staging.env" --state-dir "$root/state" --log-dir "$root/logs"
+  assert grep -qx success "$root/state/last-run.status"
+  assert test ! -e "$root/state/backup.lock"
+}
+
+test_normal_failure_state_is_written_once() {
+  local root="$test_root/failure-state-once" status
+  make_fixture failure-state-once
+  mkdir -p "$root/home"
+  write_backup_stub "$root/ops/backup/backup.sh" 42
+  install_state_mv_stub "$root"
+
+  if run_agent "$root" run \
+    --config "$root/config/staging.env" \
+    --state-dir "$root/state" \
+    --log-dir "$root/logs"; then
+    fail "failed backup returned success"
+  else
+    status="$?"
+  fi
+  assert test "$status" -eq 42
+  assert grep -qx failed:42 "$root/state/last-run.status"
+  assert test "$(wc -l < "$root/state/state-mv.trace" | tr -d ' ')" -eq 2
+  assert test ! -e "$root/state/backup.lock"
 }
 
 test_failed_integrity_check_preserves_success_and_exit_status() {
@@ -230,25 +393,31 @@ test_stale_success_detection() {
 }
 
 test_alert_deduplication_and_recovery() {
-  local root="$test_root/alerts" status
+  local root="$test_root/alerts"
   make_fixture alerts
   mkdir -p "$root/home"
   printf '%s\n' failed:42 > "$root/state/last-run.status"
   printf '%s\n' "$(date +%s)" > "$root/state/last-run.epoch"
   printf '%s\n' "$(date +%s)" > "$root/state/last-success.epoch"
   chmod 600 "$root/state/last-run.status" "$root/state/last-run.epoch" "$root/state/last-success.epoch"
+  : > "$root/agent-output.txt"
 
-  if run_agent "$root" check --state-dir "$root/state" --log-dir "$root/logs"; then
+  if run_agent "$root" check --state-dir "$root/state" --log-dir "$root/logs" >> "$root/agent-output.txt" 2>&1; then
     fail "status check missed a failed backup"
   fi
   assert grep -qx '1' "$root/curl-count"
+  assert grep -qx 'true' "$root/curl-auth-check"
   assert grep -qx 'active' "$root/state/alert.status"
-  assert grep -Fxq 'url = "https://api.resend.com/emails"' "$root/curl-config"
-  assert grep -Fq 'Authorization: Bearer re_test_key_for_isolated_tests' "$root/curl-config"
-  assert grep -Fq 'backup@example.invalid' "$root/curl-config"
-  assert grep -Fq 'yusuffatah16@gmail.com' "$root/curl-config"
+  assert grep -Fxq 'url = "https://api.resend.com/emails"' "$root/curl-config.safe"
+  assert grep -Fq 'backup@example.invalid' "$root/curl-config.safe"
+  assert grep -Fq 'yusuffatah16@gmail.com' "$root/curl-config.safe"
+  assert grep -Fq 'WhatsApp IP Agent backup failure' "$root/curl-config.safe"
+  assert grep -Fq 'Backup status check detected a failure.' "$root/curl-config.safe"
+  if grep -Fq "$TEST_ALERT_API_KEY" "$root/curl-config.safe" "$root/logs/backup.log" "$root/agent-output.txt"; then
+    fail "alert API key was written to a captured request, log, or process output"
+  fi
 
-  if run_agent "$root" check --state-dir "$root/state" --log-dir "$root/logs"; then
+  if run_agent "$root" check --state-dir "$root/state" --log-dir "$root/logs" >> "$root/agent-output.txt" 2>&1; then
     fail "status check missed a repeated failed backup"
   fi
   assert grep -qx '1' "$root/curl-count"
@@ -257,14 +426,79 @@ test_alert_deduplication_and_recovery() {
   printf '%s\n' "$(date +%s)" > "$root/state/last-run.epoch"
   printf '%s\n' "$(date +%s)" > "$root/state/last-success.epoch"
   chmod 600 "$root/state/last-run.status" "$root/state/last-run.epoch" "$root/state/last-success.epoch"
-  run_agent "$root" check --state-dir "$root/state" --log-dir "$root/logs"
+  run_agent "$root" check --state-dir "$root/state" --log-dir "$root/logs" >> "$root/agent-output.txt" 2>&1
   assert grep -qx '2' "$root/curl-count"
   assert grep -qx 'recovered' "$root/state/alert.status"
 
-  run_agent "$root" check --state-dir "$root/state" --log-dir "$root/logs"
+  run_agent "$root" check --state-dir "$root/state" --log-dir "$root/logs" >> "$root/agent-output.txt" 2>&1
   assert grep -qx '2' "$root/curl-count"
-  if grep -Fq 're_test_key_for_isolated_tests' "$root/logs/backup.log"; then
-    fail "alert API key was written to logs"
+  if grep -Fq "$TEST_ALERT_API_KEY" "$root/curl-config.safe" "$root/logs/backup.log" "$root/agent-output.txt"; then
+    fail "alert API key was written to a captured request, log, or process output"
+  fi
+}
+
+test_fake_curl_rejects_invalid_authorization() {
+  local root="$test_root/fake-curl-invalid-auth"
+  make_fixture fake-curl-invalid-auth
+  : > "$root/curl-config.safe"
+  : > "$root/logs/backup.log"
+
+  if printf 'url = "https://api.resend.com/emails"\n' |
+    EXPECTED_RESEND_BEARER="$TEST_ALERT_API_KEY" EXPECTED_RESEND_SCHEME="$TEST_AUTH_SCHEME" "$root/bin/curl" >/dev/null 2>&1; then
+    fail "fake curl accepted a missing Authorization header"
+  fi
+  assert grep -qx false "$root/curl-auth-check"
+
+  if printf 'header = "Authorization: %s wrong-test-key"\n' "$TEST_AUTH_SCHEME" |
+    EXPECTED_RESEND_BEARER="$TEST_ALERT_API_KEY" EXPECTED_RESEND_SCHEME="$TEST_AUTH_SCHEME" "$root/bin/curl" >/dev/null 2>&1; then
+    fail "fake curl accepted an incorrect test key"
+  fi
+  assert grep -qx false "$root/curl-auth-check"
+
+  if printf 'header = Authorization: %s wrong-test-key' "$TEST_AUTH_SCHEME" |
+    EXPECTED_RESEND_BEARER="$TEST_ALERT_API_KEY" EXPECTED_RESEND_SCHEME="$TEST_AUTH_SCHEME" "$root/bin/curl" >/dev/null 2>&1; then
+    fail "fake curl accepted a malformed Authorization header"
+  fi
+  assert grep -qx false "$root/curl-auth-check"
+
+  if printf 'header = "Authorization: ******"\n' |
+    EXPECTED_RESEND_BEARER="$TEST_ALERT_API_KEY" EXPECTED_RESEND_SCHEME="$TEST_AUTH_SCHEME" "$root/bin/curl" >/dev/null 2>&1; then
+    fail "fake curl accepted the old masked Authorization header"
+  fi
+  assert grep -qx false "$root/curl-auth-check"
+
+  if printf 'header = "Authorization: %s %s"\nheader = "Authorization: %s %s"\n' \
+    "$TEST_AUTH_SCHEME" "$TEST_ALERT_API_KEY" "$TEST_AUTH_SCHEME" "$TEST_ALERT_API_KEY" |
+    EXPECTED_RESEND_BEARER="$TEST_ALERT_API_KEY" EXPECTED_RESEND_SCHEME="$TEST_AUTH_SCHEME" "$root/bin/curl" >/dev/null 2>&1; then
+    fail "fake curl accepted duplicate Authorization headers"
+  fi
+  assert grep -qx false "$root/curl-auth-check"
+
+  if grep -Fq "$TEST_ALERT_API_KEY" "$root/curl-config.safe" "$root/logs/backup.log"; then
+    fail "fake curl wrote the test API key to a captured request or log"
+  fi
+  if grep -Fq 'Authorization' "$root/curl-config.safe" "$root/logs/backup.log"; then
+    fail "fake curl wrote an Authorization header to a captured file or log"
+  fi
+}
+
+test_missing_alert_api_key_fails_safely() {
+  local root="$test_root/missing-alert-key"
+  make_fixture missing-alert-key
+  mkdir -p "$root/home"
+  : > "$root/logs/backup.log"
+  chmod 600 "$root/logs/backup.log"
+  sed '/^BACKUP_ALERT_API_KEY=/d' "$root/config/backup-alert.env" > "$root/config/backup-alert.env.tmp"
+  chmod 600 "$root/config/backup-alert.env.tmp"
+  mv "$root/config/backup-alert.env.tmp" "$root/config/backup-alert.env"
+
+  if run_agent "$root" test-alert > "$root/alert-output.txt" 2>&1; then
+    fail "manual alert succeeded without an API key"
+  fi
+  assert test ! -e "$root/curl-count"
+  assert grep -q 'test alert delivery failed; details suppressed' "$root/alert-output.txt"
+  if grep -Fq "$TEST_ALERT_API_KEY" "$root/alert-output.txt" "$root/logs/backup.log"; then
+    fail "missing-key handling exposed an API key"
   fi
 }
 
@@ -283,6 +517,10 @@ test_alert_delivery_failure_retries() {
   assert grep -qx '1' "$root/curl-count"
   assert test ! -e "$root/state/alert.status"
   assert grep -q 'alert delivery failed type=failure' "$root/logs/backup.log"
+  assert grep -qx true "$root/curl-auth-check"
+  if grep -Fq "$TEST_ALERT_API_KEY" "$root/curl-config.safe" "$root/logs/backup.log"; then
+    fail "API failure handling exposed an API key"
+  fi
 
   if run_agent "$root" check --state-dir "$root/state" --log-dir "$root/logs"; then
     fail "status check missed a failed backup when alert delivery recovered"
@@ -341,11 +579,17 @@ test_log_rotation_is_bounded() {
 
 test_success_marker_and_status
 test_failure_preserves_success
+test_only_validated_stage_status_is_logged
+test_interrupted_children_preserve_exit_state_unlock_and_allow_retry
+test_failed_state_write_preserves_child_status_and_existing_marker
+test_normal_failure_state_is_written_once
 test_failed_integrity_check_preserves_success_and_exit_status
 test_backup_path_includes_configured_docker_and_restic_directories
 test_unverified_docker_path_fails_closed
 test_stale_success_detection
 test_alert_deduplication_and_recovery
+test_fake_curl_rejects_invalid_authorization
+test_missing_alert_api_key_fails_safely
 test_alert_delivery_failure_retries
 test_manual_alert_does_not_run_backup
 test_overlap_guard

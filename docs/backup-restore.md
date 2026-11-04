@@ -93,14 +93,67 @@ sudo /opt/whatsapp-ip-agent/ops/backup/backup.sh
 ```
 
 The script creates custom-format PostgreSQL dumps and a globals/roles dump
-through the running PostgreSQL container. When n8n is enabled, it validates
-the service, database, and volume, then stops n8n and Caddy, and also Evolution
-followed by Redis when `WHATSAPP_PROVIDER=evolution`, before archiving their
-volumes. When n8n is explicitly disabled, it skips the n8n dump and volume
-archive and records the intentional exclusion in the manifest. The services
-are restarted immediately after
-archiving, including when archiving fails. Docker Compose restart errors are
-shown rather than suppressed.
+through the running PostgreSQL container. Before stopping any service, it
+checks that the Caddy data and config volumes exist, plus the Evolution Redis
+volume when `WHATSAPP_PROVIDER=evolution`. When n8n is enabled, it also
+validates the n8n service, database, and volume. Missing required volumes fail
+the run before service interruption. Archive containers use explicit
+read-only Docker volume mounts, which fail rather than creating a missing
+named volume.
+
+Before creating any dump files or stopping services, the script checks free
+space on the filesystem containing its actual temporary work directory. It
+estimates required space as:
+
+```text
+2 × included PostgreSQL database sizes
++ 2 × streamed PostgreSQL globals-dump bytes
++ 2 × streamed uncompressed tar bytes for each included volume
++ BACKUP_DISK_SPACE_RESERVE_BYTES
+```
+
+The database multiplier is a conservative fallback because the custom-format
+dump size is not reliably derivable from physical database size alone; it
+avoids streaming every database a second time. Volume sizing streams the
+uncompressed tar output directly into a byte counter through a read-only mount;
+it creates no archive file and does not assume compression will reduce size.
+The multiplier allows for compressed output and size changes between
+measurement and backup. These read-only measurements read the selected volume
+contents once before the actual archive pass, and can add I/O load. Globals
+output is streamed only to a byte counter, never displayed or saved as a
+preflight file. Any failed or malformed size/free-space measurement aborts
+before service interruption.
+
+The default reserve is 5 GiB (`5368709120` bytes). Set
+`BACKUP_DISK_SPACE_RESERVE_BYTES` in the protected backup configuration to a
+non-negative integer byte count to change it. The estimate is deliberately
+conservative, not a hard upper bound; retain sufficient additional free space
+for filesystem and concurrent workload changes. No files or backups are
+deleted to satisfy the check.
+
+The script stops only services that were running when checked: n8n when
+enabled, Caddy, then Evolution followed by Evolution Redis for the Evolution
+provider. When n8n is explicitly disabled, it skips the n8n dump and volume
+archive and records the intentional exclusion in the manifest. Services
+stopped by the backup are restarted after archiving, including on ordinary
+backup failures. Recovery starts Evolution Redis before Evolution, and does
+not start services that were already stopped before the backup. Caddy is
+restarted by its recorded container ID, independently of Compose dependency
+processing, then checked for a running state. Each service restart is attempted
+at most once; EXIT cleanup can resume recovery for services not yet attempted,
+but will not retry a failed or interrupted start. If Evolution Redis cannot be
+restarted, Evolution is left stopped rather than started without its Redis
+dependency. Docker state-query errors abort instead of being treated as
+evidence that a service was stopped.
+
+SIGINT and SIGTERM trigger the same guarded EXIT cleanup path, with exit
+statuses 130 and 143 respectively. Cleanup preserves the original backup or
+signal failure status if recovery also fails. No shell cleanup can run after
+SIGKILL, a host crash or power loss, or a Docker daemon failure; in those cases
+service state may require operator inspection and recovery.
+Nonzero backup results include a safe stage label and exit status; they do not
+include raw command output or configuration values.
+
 Restic uploads an encrypted snapshot and verifies repository integrity. The
 scheduled workflow does not forget or prune snapshots; it preserves existing
 and future snapshots indefinitely. Confirm that no R2 bucket lifecycle rule or
@@ -245,11 +298,18 @@ sudo env VERIFY_SNAPSHOT=<snapshot-id> \
   /opt/whatsapp-ip-agent/ops/backup/verify-restore.sh
 ```
 
+On the Mac staging host, run the verifier as the account that owns the staging
+configuration and set `VERIFY_CONFIG_FILE` to
+`$HOME/.config/whatsapp-ip-agent/backup-staging.env`. The verifier loads that
+file, its referenced shared configuration, then the staging file again. Always
+set `VERIFY_SNAPSHOT` to the intended hexadecimal snapshot ID; `latest` is not
+accepted.
+
 ### Staging verification milestone — 2026-10-20
 
-The manual staging backup succeeded and created snapshot `32f4f867` in the
-intended `whatsapp-agent-staging` R2 repository. The isolated verifier passed
-for this snapshot with exit status 0; its disposable PostgreSQL container used
+The manual staging backup on October 20 succeeded and created snapshot
+`32f4f867` in the intended `whatsapp-agent-staging` R2 repository. The isolated
+verifier passed for this snapshot with exit status 0; its disposable PostgreSQL container used
 `--network none`, and production databases, volumes, and services were not
 modified. The earlier snapshot `344783dd` remains preserved; its manifest
 contains a blank line and its isolated verification failed. Do not modify that
@@ -262,6 +322,11 @@ plist files below are templates. A Resend test email was delivered to the
 configured Gmail address, and the local alert configuration has owner-only
 permissions. Failure/recovery alert behavior passed isolated tests, not a
 real production backup failure test.
+
+The separate real backup attempt on November 4, 2026, failed with exit status 1
+after approximately 46 seconds and left Caddy stopped. Caddy was manually
+started afterward and the CRM became accessible. This failure did not produce
+a confirmed Restic snapshot and must not be treated as a successful backup.
 
 An overnight scheduled backup has not yet been confirmed. The Mac must be
 powered on and able to run the jobs; sleep may delay execution. These results
@@ -389,11 +454,11 @@ directory. Never use recursive deletion, and stop if ownership or active
 process state is ambiguous.
 
 The log is capped at 1 MiB per file with five rotated generations (maximum
-approximately 6 MiB). It records UTC timestamps and generic outcomes only.
-Backup child stdout/stderr is suppressed so database output, environment
-values, command diagnostics, and sensitive command lines are not persisted.
-This intentionally limits failure detail to the exit status; investigate
-failures only through a separately approved, safe diagnostic procedure.
+approximately 6 MiB). The backup agent suppresses child stdout/stderr so
+database output, environment values, command diagnostics, and sensitive command
+lines are not persisted. The backup process reports a fixed stage label and
+numeric exit status on failure; it does not persist raw command output,
+credentials, database URLs, or environment values.
 
 The 03:00 status job exits nonzero and records a generic result if the last run
 failed/interrupted, the marker is absent/invalid, or the last success is older
