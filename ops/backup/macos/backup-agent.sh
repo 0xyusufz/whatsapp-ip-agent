@@ -340,7 +340,7 @@ run_backup() {
   set +e
   {
     ( "$backup_script" 2>&1 >/dev/null ) 2>/dev/null | while IFS= read -r line; do
-      if [[ "$line" =~ ^Backup\ failed\ stage=(configuration_loading|provider_detection|runtime_preflight|workspace_setup|n8n_preflight|volume_preflight|disk_space_preflight|postgres_globals_dump|service_state_query|service_stop_n8n|service_stop_caddy|service_stop_evolution|service_stop_evolution_redis|application_database_dump|n8n_database_dump|evolution_database_dump|n8n_volume_archive|caddy_data_archive|caddy_config_archive|evolution_redis_archive|service_recovery|temporary_file_cleanup|restic_backup|restic_check|completion)\ exit_status=[0-9]+$ ]]; then
+      if [[ "$line" =~ ^Backup\ failed\ stage=(configuration_loading|provider_detection|runtime_preflight|workspace_setup|n8n_preflight|volume_preflight|disk_space_preflight|app_redis_preflight|app_redis_rdb_capture|app_redis_rdb_validation|redis_validation_cleanup|postgres_globals_dump|service_state_query|service_stop_n8n|service_stop_caddy|service_stop_evolution|service_stop_evolution_redis|application_database_dump|n8n_database_dump|evolution_database_dump|n8n_volume_archive|caddy_data_archive|caddy_config_archive|evolution_redis_archive|service_recovery|temporary_file_cleanup|restic_backup|restic_check|completion)\ exit_status=[0-9]+$ ]]; then
         log_event "$line" || true
       fi
     done

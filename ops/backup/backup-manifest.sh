@@ -50,6 +50,32 @@ load_backup_manifest() {
         exit 1
       }
 
+      manifest_version = 1
+      if ("manifest_version" in values) {
+        if (values["manifest_version"] !~ /^[0-9]+$/ ||
+            values["manifest_version"] != "2") {
+          exit 1
+        }
+        manifest_version = 2
+        if (!("redis_artifact" in values) ||
+            values["redis_artifact"] != "app_redis.rdb" ||
+            !("redis_artifact_format" in values) ||
+            values["redis_artifact_format"] != "rdb" ||
+            !("redis_version" in values) ||
+            values["redis_version"] !~ /^7\.[0-9]+\.[0-9]+$/ ||
+            !("redis_image" in values) ||
+            values["redis_image"] != "redis:7-alpine" ||
+            !("redis_image_id" in values) ||
+            values["redis_image_id"] !~ /^sha256:[[:xdigit:]]{64}$/ ||
+            !("redis_artifact_size_bytes" in values) ||
+            values["redis_artifact_size_bytes"] !~ /^[0-9]{1,18}$/ ||
+            values["redis_artifact_size_bytes"] == "0" ||
+            !("redis_artifact_sha256" in values) ||
+            values["redis_artifact_sha256"] !~ /^[[:xdigit:]]{64}$/) {
+          exit 1
+        }
+      }
+
       if (!("n8n_backup" in values)) {
         if (!("n8n_database" in values) ||
             values["n8n_database"] !~ /^[A-Za-z0-9_]+$/ ||
@@ -76,7 +102,11 @@ load_backup_manifest() {
 
       n8n_database = values["n8n_database"]
       if (n8n_database == "") n8n_database = "-"
-      printf "%s|%s|%s|%s|%s\n", values["whatsapp_provider"], \
+      printf "%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s\n", manifest_version, \
+        values["redis_artifact"], values["redis_artifact_format"], \
+        values["redis_version"], values["redis_image"], \
+        values["redis_image_id"], values["redis_artifact_size_bytes"], \
+        values["redis_artifact_sha256"], values["whatsapp_provider"], \
         values["app_database"], values["evolution_database"], \
         n8n_mode, n8n_database
     }
@@ -85,7 +115,11 @@ load_backup_manifest() {
     return 1
   }
 
-  IFS='|' read -r backup_manifest_provider backup_manifest_app_database \
+  IFS='|' read -r backup_manifest_version backup_manifest_redis_artifact \
+    backup_manifest_redis_artifact_format backup_manifest_redis_version \
+    backup_manifest_redis_image backup_manifest_redis_image_id \
+    backup_manifest_redis_size_bytes backup_manifest_redis_sha256 \
+    backup_manifest_provider backup_manifest_app_database \
     backup_manifest_evolution_database backup_manifest_n8n_mode \
     backup_manifest_n8n_database <<< "$parsed"
 }
@@ -110,6 +144,9 @@ require_backup_artifacts() {
       ;;
     verification)
       required_files+=(caddy_data.tar.gz caddy_config.tar.gz)
+      if [[ "${backup_manifest_version:-1}" == 2 ]]; then
+        required_files+=("$backup_manifest_redis_artifact")
+      fi
       if [[ "$n8n_mode" == enabled ]]; then
         required_files+=(n8n.dump n8n_data.tar.gz)
       fi

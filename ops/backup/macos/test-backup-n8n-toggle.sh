@@ -26,11 +26,14 @@ make_fixture() {
   local provider="${3:-meta}"
   local root="$test_root/$name"
   mkdir -p "$root/bin" "$root/config" "$root/project" "$root/capture"
+  : > "$root/capture/restic.log"
   cp "$script_source" "$root/backup.sh"
   cat > "$root/project/docker-compose.prod.yml" <<'EOF'
 services:
   postgres:
     image: postgres:16-alpine
+  app-redis:
+    image: redis:7-alpine
   n8n:
     image: n8nio/n8n
     profiles: ["n8n"]
@@ -54,6 +57,7 @@ COMPOSE_PROJECT_DIR=$root/project
 COMPOSE_FILE=docker-compose.prod.yml
 COMPOSE_PROJECT_NAME=whatsapp-ip-agent-prod
 BACKUP_N8N_VOLUME=whatsapp-ip-agent-prod_n8n_data
+BACKUP_APP_REDIS_VOLUME=whatsapp-ip-agent-prod_app_redis_data
 BACKUP_CADDY_DATA_VOLUME=whatsapp-ip-agent-prod_caddy_data
 BACKUP_CADDY_CONFIG_VOLUME=whatsapp-ip-agent-prod_caddy_config
 BACKUP_EVOLUTION_REDIS_VOLUME=whatsapp-ip-agent-prod_evolution_redis_data
@@ -73,13 +77,94 @@ if [[ "${1:-}" == start && "${2:-}" == cadd1234567890abcdef ]]; then
   exit 0
 fi
 if [[ "${1:-}" == inspect && "${2:-}" == --format ]]; then
-  [[ "${3:-}" == '{{.State.Running}}' && "${4:-}" == cadd1234567890abcdef ]] || exit 96
-  [[ "${STUB_CADDY_VERIFY_FAIL:-false}" == false && ! -e "$STUB_CAPTURE_DIR/stopped.caddy" ]] &&
-    printf 'true\n' || printf 'false\n'
+  if [[ "${4:-}" == cadd1234567890abcdef ]]; then
+    [[ "${3:-}" == '{{.State.Running}}' ]] || exit 96
+    [[ "${STUB_CADDY_VERIFY_FAIL:-false}" == false && ! -e "$STUB_CAPTURE_DIR/stopped.caddy" ]] &&
+      printf 'true\n' || printf 'false\n'
+  elif [[ "${4:-}" == 1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef ]]; then
+    case "${3:-}" in
+      '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}')
+        printf '%s\n' "${STUB_APP_REDIS_MOUNT:-whatsapp-ip-agent-prod_app_redis_data}"
+        ;;
+      '{{.Image}}|{{.Config.Image}}')
+        printf 'sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa|redis:7-alpine\n'
+        ;;
+      *) exit 96 ;;
+    esac
+  else
+    exit 96
+  fi
   exit 0
 fi
 if [[ "${1:-}" == volume && "${2:-}" == inspect ]]; then
+  if [[ "${3:-}" == --format ]]; then
+    [[ "${5:-}" == whatsapp-ip-agent-prod_app_redis_data ]] || exit 95
+    printf '%s\n' "${STUB_APP_REDIS_LABELS:-app_redis_data|whatsapp-ip-agent-prod}"
+    exit 0
+  fi
   [[ "${STUB_MISSING_VOLUME:-}" != "${3:-}" ]] || exit 1
+  exit 0
+fi
+if [[ "${1:-}" == ps && "${2:-}" == -a ]]; then
+  [[ "${3:-}" == --format ]] || exit 94
+  if [[ "${STUB_REDIS_VALIDATION_COLLISION:-false}" == true ]]; then
+    printf 'whatsapp-ip-redis-rdb-check-%s\n' "$PPID"
+  fi
+  printf '\n'
+  exit 0
+fi
+if [[ "${1:-}" == create && "$*" == *"whatsapp-ip-redis-rdb-check-"* ]]; then
+  [[ "$*" == *"--network none"* && "$*" == *"redis-server --dir /tmp"* &&
+    "$*" == *"--appendonly no"* && "$*" == *"--save "* ]] || exit 94
+  [[ "$*" != *" --mount "* && "$*" != *" -v "* ]] || exit 94
+  printf 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\n'
+  exit 0
+fi
+if [[ "${1:-}" == cp && "$*" == *"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb:"* ]]; then
+  [[ "${2##*/}" == app_redis.rdb.partial.* ]] || exit 94
+  case "$(uname -s)" in
+    Darwin) mode="$(stat -f '%Lp' "$2")" ;;
+    *) mode="$(stat -c '%a' "$2")" ;;
+  esac
+  [[ "$mode" == 644 ]] || exit 98
+  printf 'cp\n' >> "$STUB_CAPTURE_DIR/redis-permission-order.log"
+  [[ "${STUB_REDIS_VALIDATION_COPY_FAIL:-false}" == false ]] || exit 95
+  printf '%s\n' "$*" >> "$STUB_CAPTURE_DIR/redis-copy.log"
+  exit 0
+fi
+if [[ "${1:-}" == start && "${2:-}" == bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ]]; then
+  printf 'start\n' >> "$STUB_CAPTURE_DIR/redis-permission-order.log"
+  [[ "${STUB_REDIS_VALIDATION_START_FAIL:-false}" == false ]] || exit 95
+  exit 0
+fi
+if [[ "${1:-}" == exec && "${2:-}" == -i &&
+  "${3:-}" == bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ]]; then
+  shift 3
+  if [[ "${1:-}" == redis-cli && "${2:-}" == -t && "${3:-}" == 1 && "${4:-}" == ping ]]; then
+    [[ "${STUB_REDIS_VALIDATION_PING_FAIL:-false}" == false ]] || exit 96
+    printf 'PONG\n'
+    exit 0
+  fi
+  if [[ "${1:-}" == redis-cli && "${2:-}" == -e ]]; then
+    printf '%s\n' "$*" > "$STUB_CAPTURE_DIR/redis-validation-commands.txt"
+    cat > "$STUB_CAPTURE_DIR/redis-validation-input.txt"
+    [[ "${STUB_REDIS_VALIDATION_COMMAND_FAIL:-false}" == false ]] || exit 97
+    exit 0
+  fi
+  exit 94
+fi
+if [[ "${1:-}" == exec && "${2:-}" == bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ]]; then
+  shift 2
+  if [[ "${1:-}" == redis-cli && "${2:-}" == -t && "${3:-}" == 1 && "${4:-}" == ping ]]; then
+    [[ "${STUB_REDIS_VALIDATION_PING_FAIL:-false}" == false ]] || exit 96
+    printf 'PONG\n'
+    exit 0
+  fi
+  exit 94
+fi
+if [[ "${1:-}" == rm && "${2:-}" == -f &&
+  "${3:-}" == bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ]]; then
+  printf '%s\n' "$3" >> "$STUB_CAPTURE_DIR/removed-redis-containers.txt"
   exit 0
 fi
 if [[ "${1:-}" == run && "$*" == *" tar -cf - "* ]]; then
@@ -134,6 +219,10 @@ if [[ "${1:-}" == compose ]]; then
       printf 'cadd1234567890abcdef\n'
       exit 0
       ;;
+    *"ps -q app-redis"*)
+      printf '1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef\n'
+      exit 0
+      ;;
     *"config --services"*)
       if [[ "${STUB_N8N_CONFIGURED:-true}" == true ]]; then
         printf 'postgres\nn8n\ncaddy\n'
@@ -154,8 +243,19 @@ if [[ "${1:-}" == compose ]]; then
       exit 0
       ;;
     *"ps --status running --services"*)
+      ps_query_count=0
+      [[ ! -f "$STUB_CAPTURE_DIR/ps-query-count" ]] ||
+        ps_query_count="$(cat "$STUB_CAPTURE_DIR/ps-query-count")"
+      ps_query_count=$((ps_query_count + 1))
+      printf '%s\n' "$ps_query_count" > "$STUB_CAPTURE_DIR/ps-query-count"
       [[ "${STUB_PS_FAIL:-false}" == false ]] || exit 47
+      if [[ "${STUB_PS_FAIL_CADDY:-false}" == true && "$ps_query_count" -ge 2 ]]; then
+        exit 47
+      fi
       printf 'postgres\n'
+      if [[ "${STUB_APP_REDIS_RUNNING:-true}" == true ]]; then
+        printf 'app-redis\n'
+      fi
       if [[ "${STUB_CADDY_RUNNING:-true}" == true && ! -e "$STUB_CAPTURE_DIR/stopped.caddy" ]]; then
         printf 'caddy\n'
       fi
@@ -170,6 +270,22 @@ if [[ "${1:-}" == compose ]]; then
           printf 'evolution-redis\n'
         fi
       fi
+      exit 0
+      ;;
+    *"exec -T app-redis redis-cli -t 2 ping"*)
+      [[ "${STUB_APP_REDIS_PING_FAIL:-false}" == false ]] || exit 48
+      printf 'PONG\n'
+      exit 0
+      ;;
+    *"exec -T app-redis redis-cli INFO server"*)
+      printf '# Server\r\nredis_version:7.4.2\r\n'
+      exit 0
+      ;;
+    *"exec -T app-redis redis-cli --rdb -"*)
+      printf '%s\n' "$*" >> "$STUB_CAPTURE_DIR/redis-rdb-capture.log"
+      [[ "${STUB_REDIS_TRANSFER_FAIL:-false}" == false ]] || exit 49
+      [[ "${STUB_REDIS_EMPTY_RDB:-false}" == false ]] || exit 0
+      printf 'REDIS0009isolated-test-rdb-data'
       exit 0
       ;;
     *" stop "*)
@@ -216,13 +332,28 @@ if [[ "${1:-}" == compose ]]; then
       ;;
   esac
 fi
-printf 'unexpected docker invocation\n' >&2
+printf 'unexpected docker invocation: %s\n' "$*" >&2
 exit 94
+EOF
+  cat > "$root/bin/chmod" <<'EOF'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+[[ "$#" == 2 && "$1" == 0644 ]] || exit 98
+[[ "${STUB_REDIS_CHMOD_FAIL:-false}" == false ]] || exit 100
+parent="${2%/*}"
+case "$(uname -s)" in
+  Darwin) parent_mode="$(stat -f '%Lp' "$parent")" ;;
+  *) parent_mode="$(stat -c '%a' "$parent")" ;;
+esac
+[[ "$parent_mode" == 700 ]] || exit 99
+/bin/chmod "$1" "$2"
+printf 'chmod:%s\n' "$parent_mode" >> "$STUB_CAPTURE_DIR/redis-permission-order.log"
 EOF
   cat > "$root/bin/restic" <<'EOF'
 #!/usr/bin/env bash
 set -Eeuo pipefail
-case "${1:-}" in
+  printf '%s\n' "$*" >> "$STUB_RESTIC_LOG"
+  case "${1:-}" in
   backup)
     cp "$2/manifest.txt" "$STUB_CAPTURE_DIR/manifest.txt"
     find "$2" -type f -exec basename {} \; | sort > "$STUB_CAPTURE_DIR/files.txt"
@@ -248,7 +379,14 @@ printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\n'
 printf '/dev/test 100000000 1 %s 1%% %s\n' \
   "${STUB_DF_AVAILABLE_KB:-100000000}" "${STUB_DF_MOUNT:-/test}"
 EOF
-  chmod 700 "$root/bin/docker" "$root/bin/restic" "$root/bin/df" "$root/backup.sh"
+  cat > "$root/bin/sleep" <<'EOF'
+#!/usr/bin/env bash
+if [[ "${STUB_REDIS_VALIDATION_PING_FAIL:-false}" == true ]]; then
+  exit 0
+fi
+exec /bin/sleep "$@"
+EOF
+  chmod 700 "$root/bin/docker" "$root/bin/restic" "$root/bin/df" "$root/bin/sleep" "$root/bin/chmod" "$root/backup.sh"
   chmod 600 "$root/config/backup.env" "$root/config/restic-password" "$root/project/production.env"
   printf '%s\n' "$root"
 }
@@ -262,6 +400,7 @@ run_backup() {
     STUB_DOCKER_LOG="$root/capture/docker.log" \
     STUB_CAPTURE_DIR="$root/capture" \
     STUB_DF_LOG="$root/capture/df.log" \
+    STUB_RESTIC_LOG="$root/capture/restic.log" \
     STUB_PROVIDER="$(sed -n 's/^WHATSAPP_PROVIDER=//p' "$root/project/production.env")" \
     "$@" bash "$root/backup.sh"
 }
@@ -305,14 +444,160 @@ test_enabled_backup() {
 }
 
 test_disabled_backup() {
-  local root
+  local root chmod_line cp_line start_line
   root="$(make_fixture disabled false)"
   run_backup "$root"
+  assert grep -qx 'manifest_version=2' "$root/capture/manifest.txt"
+  assert grep -qx 'redis_artifact=app_redis.rdb' "$root/capture/manifest.txt"
+  assert grep -qx 'redis_artifact_format=rdb' "$root/capture/manifest.txt"
+  assert grep -qx 'redis_version=7.4.2' "$root/capture/manifest.txt"
+  assert grep -qx 'redis_image=redis:7-alpine' "$root/capture/manifest.txt"
+  assert grep -qx 'redis_image_id=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' "$root/capture/manifest.txt"
+  assert grep -qx 'redis_artifact_size_bytes=31' "$root/capture/manifest.txt"
+  assert grep -qx "redis_artifact_sha256=$(printf 'REDIS0009isolated-test-rdb-data' | openssl dgst -sha256 | awk '{print $NF}')" "$root/capture/manifest.txt"
+  assert grep -qx 'app_redis.rdb' "$root/capture/files.txt"
+  assert grep -q 'exec -T app-redis redis-cli --rdb -' "$root/capture/redis-rdb-capture.log"
+  assert grep -qx 'chmod:700' "$root/capture/redis-permission-order.log"
+  assert grep -qx 'cp' "$root/capture/redis-permission-order.log"
+  assert grep -qx 'start' "$root/capture/redis-permission-order.log"
+  chmod_line="$(grep -n '^chmod:' "$root/capture/redis-permission-order.log" | cut -d: -f1)"
+  cp_line="$(grep -n '^cp$' "$root/capture/redis-permission-order.log" | cut -d: -f1)"
+  start_line="$(grep -n '^start$' "$root/capture/redis-permission-order.log" | cut -d: -f1)"
+  assert test "$chmod_line" -lt "$cp_line"
+  assert test "$cp_line" -lt "$start_line"
+  assert grep -q 'SELECT 1' "$root/capture/redis-validation-input.txt"
+  assert grep -q 'INFO keyspace' "$root/capture/redis-validation-input.txt"
+  assert grep -q 'DBSIZE' "$root/capture/redis-validation-input.txt"
+  assert grep -q 'volume inspect --format' "$root/capture/docker.log"
+  assert_not grep -Eq ' compose .* (stop|start) app-redis' "$root/capture/docker.log"
+  assert grep -q '^rm -f bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb$' "$root/capture/docker.log"
   assert grep -qx 'n8n_backup=excluded' "$root/capture/manifest.txt"
   assert grep -qx 'n8n_exclusion=explicitly_disabled_by_configuration' "$root/capture/manifest.txt"
   assert test "$(grep -c '^n8n_database=' "$root/capture/manifest.txt" || true)" -eq 0
   assert test "$(grep -Ec '^n8n(\.dump|_data\.tar\.gz)$' "$root/capture/files.txt" || true)" -eq 0
   assert test "$(grep -Ec -- '--profile n8n| -d n8n |n8n_data' "$root/capture/docker.log" || true)" -eq 0
+  assert_not grep -q 'backend-migrate\|evolution-db-init' "$root/capture/docker.log"
+  assert_not grep -q 'volume rm' "$root/capture/docker.log"
+}
+
+test_app_redis_preflight_and_snapshot_failures() {
+  local failure root status
+  for failure in stopped unavailable volume-label wrong-mount collision transfer empty invalid validation-ping-timeout permission-failure copy-failure validation-command disk; do
+    root="$(make_fixture "app-redis-$failure" false)"
+    case "$failure" in
+      stopped)
+        if run_backup "$root" STUB_APP_REDIS_RUNNING=false > "$root/capture/output.txt" 2>&1; then
+          fail "stopped app Redis service was accepted"
+        else status="$?"; fi
+        assert grep -q 'Required app Redis service or volume is unavailable or mismatched' "$root/capture/output.txt"
+        ;;
+      unavailable)
+        if run_backup "$root" STUB_APP_REDIS_PING_FAIL=true > "$root/capture/output.txt" 2>&1; then
+          fail "unresponsive app Redis service was accepted"
+        else status="$?"; fi
+        assert grep -q 'Required app Redis service or volume is unavailable or mismatched' "$root/capture/output.txt"
+        ;;
+      volume-label)
+        if run_backup "$root" STUB_APP_REDIS_LABELS=wrong_volume\|whatsapp-ip-agent-prod > "$root/capture/output.txt" 2>&1; then
+          fail "incorrect Compose volume label was accepted"
+        else status="$?"; fi
+        assert grep -q 'Configured app Redis volume is not the expected Compose volume' "$root/capture/output.txt"
+        ;;
+      wrong-mount)
+        if run_backup "$root" STUB_APP_REDIS_MOUNT=whatsapp-ip-agent-prod_other_data > "$root/capture/output.txt" 2>&1; then
+          fail "incorrect app Redis /data mount was accepted"
+        else status="$?"; fi
+        assert grep -q 'app-redis /data volume does not match' "$root/capture/output.txt"
+        ;;
+      collision)
+        if run_backup "$root" STUB_REDIS_VALIDATION_COLLISION=true > "$root/capture/output.txt" 2>&1; then
+          fail "existing Redis validation container name was accepted"
+        else status="$?"; fi
+        assert grep -q 'Disposable Redis validation container name already exists' "$root/capture/output.txt"
+        assert_not grep -q '^create --network none --name whatsapp-ip-redis-rdb-check-' "$root/capture/docker.log"
+        assert_not grep -q 'rm -f bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' "$root/capture/docker.log"
+        ;;
+      transfer)
+        if run_backup "$root" STUB_REDIS_TRANSFER_FAIL=true > "$root/capture/output.txt" 2>&1; then
+          fail "failed Redis RDB transfer returned success"
+        else status="$?"; fi
+        assert grep -q 'Could not capture the app Redis RDB snapshot' "$root/capture/output.txt"
+        ;;
+      empty)
+        if run_backup "$root" STUB_REDIS_EMPTY_RDB=true > "$root/capture/output.txt" 2>&1; then
+          fail "empty Redis RDB output returned success"
+        else status="$?"; fi
+        assert grep -q 'app Redis RDB snapshot is missing or empty' "$root/capture/output.txt"
+        ;;
+      invalid)
+        if run_backup "$root" STUB_REDIS_VALIDATION_START_FAIL=true > "$root/capture/output.txt" 2>&1; then
+          fail "invalid Redis RDB returned success"
+        else status="$?"; fi
+        assert grep -q 'app Redis RDB snapshot failed isolated validation' "$root/capture/output.txt"
+        ;;
+      validation-ping-timeout)
+        if run_backup "$root" STUB_REDIS_VALIDATION_PING_FAIL=true > "$root/capture/output.txt" 2>&1; then
+          fail "Redis that never became ready returned success"
+        else status="$?"; fi
+        assert grep -q 'Timed out waiting for disposable Redis readiness' "$root/capture/output.txt"
+        ;;
+      permission-failure)
+        if run_backup "$root" STUB_REDIS_CHMOD_FAIL=true > "$root/capture/output.txt" 2>&1; then
+          fail "failed Redis artifact permission correction returned success"
+        else status="$?"; fi
+        assert_not grep -q '^cp ' "$root/capture/docker.log"
+        assert_not grep -q '^start bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb$' "$root/capture/docker.log"
+        ;;
+      copy-failure)
+        if run_backup "$root" STUB_REDIS_VALIDATION_COPY_FAIL=true > "$root/capture/output.txt" 2>&1; then
+          fail "failed disposable Redis RDB copy returned success"
+        else status="$?"; fi
+        assert grep -q 'app Redis RDB snapshot failed isolated validation' "$root/capture/output.txt"
+        ;;
+      validation-command)
+        if run_backup "$root" STUB_REDIS_VALIDATION_COMMAND_FAIL=true > "$root/capture/output.txt" 2>&1; then
+          fail "failed Redis verification commands returned success"
+        else status="$?"; fi
+        assert grep -q 'app Redis RDB snapshot failed isolated validation' "$root/capture/output.txt"
+        ;;
+      disk)
+        if run_backup "$root" STUB_DF_AVAILABLE_KB=1 > "$root/capture/output.txt" 2>&1; then
+          fail "insufficient space for Redis snapshot returned success"
+        else status="$?"; fi
+        assert grep -q 'Insufficient free space on the backup temporary filesystem' "$root/capture/output.txt"
+        assert test ! -e "$root/capture/redis-rdb-capture.log"
+        ;;
+    esac
+    assert test "$status" -ne 0
+    assert_not grep -Eq 'compose .* stop ' "$root/capture/docker.log"
+    assert_not grep -Eq ' compose .* (stop|start) app-redis' "$root/capture/docker.log"
+    assert_not grep -q 'backend-migrate\|evolution-db-init' "$root/capture/docker.log"
+    assert_not grep -q 'volume rm' "$root/capture/docker.log"
+    assert_not grep -q '^backup ' "$root/capture/restic.log"
+    if [[ -e "$root/capture/redis-rdb-capture.log" ]]; then
+      assert test ! -e "$root/capture/manifest.txt"
+    fi
+    if [[ "$failure" == invalid || "$failure" == validation-ping-timeout ||
+      "$failure" == permission-failure || "$failure" == copy-failure ||
+      "$failure" == validation-command ]]; then
+      assert grep -q '^rm -f bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb$' "$root/capture/docker.log"
+      assert test ! -e "$root/capture/files.txt"
+    fi
+  done
+}
+
+test_stale_app_redis_artifact_is_not_reused() {
+  local root temporary_root expected_sha
+  root="$(make_fixture stale-app-redis false)"
+  temporary_root="$root/tmp"
+  mkdir -p "$temporary_root"
+  printf 'stale old RDB' > "$temporary_root/app_redis.rdb"
+  expected_sha="$(printf 'REDIS0009isolated-test-rdb-data' | openssl dgst -sha256 | awk '{print $NF}')"
+  run_backup "$root" TMPDIR="$temporary_root"
+  assert grep -qx "redis_artifact_sha256=$expected_sha" "$root/capture/manifest.txt"
+  assert grep -qx 'app_redis.rdb' "$root/capture/files.txt"
+  assert grep -qx 'stale old RDB' "$temporary_root/app_redis.rdb"
+  assert test -z "$(find "$temporary_root" -mindepth 1 -maxdepth 1 -name 'whatsapp-ip-backup.*' -print -quit)"
 }
 
 test_failed_restic_check_fails_backup() {
@@ -368,7 +653,7 @@ test_unavailable_resources_fail_before_service_changes() {
 
 test_missing_required_volumes_fail_before_service_changes() {
   local volume enabled provider root
-  for volume in caddy_data caddy_config evolution_redis_data n8n_data; do
+  for volume in app_redis_data caddy_data caddy_config evolution_redis_data n8n_data; do
     enabled=false
     provider=meta
     case "$volume" in
@@ -407,7 +692,7 @@ test_disk_space_preflight_uses_temporary_filesystem_and_selected_inputs() {
   root="$(make_fixture disk-space-selected false evolution)"
   temporary_root="$root/custom-tmp"
   mkdir -p "$temporary_root"
-  run_backup "$root" TMPDIR="$temporary_root" STUB_DF_AVAILABLE_KB=10000000
+  run_backup "$root" TMPDIR="$temporary_root" STUB_DF_AVAILABLE_KB=12000000
 
   assert grep -Fq -- "-Pk $temporary_root/whatsapp-ip-backup." "$root/capture/df.log"
   assert grep -qx 'whatsapp-ip-agent-prod_caddy_data' "$root/capture/measured.volumes"
@@ -423,7 +708,7 @@ test_disk_space_preflight_uses_temporary_filesystem_and_selected_inputs() {
 test_disk_space_preflight_includes_enabled_n8n_resources() {
   local root
   root="$(make_fixture disk-space-n8n-enabled true meta)"
-  run_backup "$root" STUB_DF_AVAILABLE_KB=10000000
+  run_backup "$root" STUB_DF_AVAILABLE_KB=12000000
 
   assert grep -q 'pg_database_size(current_database()).*n8n' "$root/capture/docker.log"
   assert grep -qx 'whatsapp-ip-agent-prod_n8n_data' "$root/capture/measured.volumes"
@@ -529,11 +814,11 @@ test_disk_space_reserve_is_configurable_and_validated() {
     status="$?"
   fi
   assert test "$status" -eq 1
-  assert grep -q 'required 5370725530 bytes' "$root/capture/output.txt"
+  assert grep -q 'required 10739434650 bytes' "$root/capture/output.txt"
   assert_not grep -Eq ' compose .* stop ' "$root/capture/docker.log"
 
   root="$(make_fixture disk-space-reserve-default false meta)"
-  if run_backup "$root" STUB_DF_AVAILABLE_KB=6000000 BACKUP_DISK_SPACE_RESERVE_BYTES=6442450944 > "$root/capture/output.txt" 2>&1; then
+  if run_backup "$root" STUB_DF_AVAILABLE_KB=10000000 BACKUP_DISK_SPACE_RESERVE_BYTES=6442450944 > "$root/capture/output.txt" 2>&1; then
     fail "configured reserve larger than available space was accepted"
   else
     status="$?"
@@ -543,8 +828,23 @@ test_disk_space_reserve_is_configurable_and_validated() {
   assert_not grep -Eq ' compose .* stop ' "$root/capture/docker.log"
 
   root="$(make_fixture disk-space-reserve-custom false meta)"
-  run_backup "$root" STUB_DF_AVAILABLE_KB=10000 BACKUP_DISK_SPACE_RESERVE_BYTES=1024 > "$root/capture/output.txt" 2>&1
+  run_backup "$root" STUB_DF_AVAILABLE_KB=12000000 BACKUP_DISK_SPACE_RESERVE_BYTES=1024 > "$root/capture/output.txt" 2>&1
   assert test -f "$root/capture/manifest.txt"
+
+  root="$(make_fixture redis-reserve-custom false meta)"
+  run_backup "$root" STUB_DF_AVAILABLE_KB=6000000 BACKUP_APP_REDIS_RDB_RESERVE_BYTES=1024 > "$root/capture/output.txt" 2>&1
+  assert test -f "$root/capture/manifest.txt"
+
+  root="$(make_fixture redis-reserve-invalid false meta)"
+  if run_backup "$root" BACKUP_APP_REDIS_RDB_RESERVE_BYTES=not-a-number > "$root/capture/output.txt" 2>&1; then
+    fail "malformed Redis RDB reserve was accepted"
+  else
+    status="$?"
+  fi
+  assert test "$status" -eq 1
+  assert grep -q 'BACKUP_APP_REDIS_RDB_RESERVE_BYTES must be a non-negative integer' "$root/capture/output.txt"
+  assert_not grep -Eq ' compose .* stop ' "$root/capture/docker.log"
+  assert test ! -e "$root/capture/redis-rdb-capture.log"
 
   root="$(make_fixture disk-space-reserve-invalid false meta)"
   if run_backup "$root" BACKUP_DISK_SPACE_RESERVE_BYTES=not-a-number > "$root/capture/output.txt" 2>&1; then
@@ -571,7 +871,7 @@ test_pre_stopped_services_are_not_started() {
 test_docker_state_query_failure_aborts_safely() {
   local root status
   root="$(make_fixture state-query-failure false meta)"
-  if run_backup "$root" STUB_PS_FAIL=true > "$root/capture/output.txt" 2>&1; then
+  if run_backup "$root" STUB_PS_FAIL_CADDY=true > "$root/capture/output.txt" 2>&1; then
     fail "Docker service-state query failure returned success"
   else
     status="$?"
@@ -783,6 +1083,8 @@ test_no_restic_retention_deletion_is_introduced() {
 
 test_enabled_backup
 test_disabled_backup
+test_app_redis_preflight_and_snapshot_failures
+test_stale_app_redis_artifact_is_not_reused
 test_failed_restic_check_fails_backup
 test_missing_and_invalid_values_fail_closed
 test_unavailable_resources_fail_before_service_changes

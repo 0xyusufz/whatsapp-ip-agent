@@ -11,6 +11,8 @@ stored in the Restic repository.
 The backup job covers:
 
 - The application PostgreSQL database (`whatsapp_agent` by default).
+- An online Redis-generated RDB snapshot of the full app Redis dataset,
+  including the application database 1 (`app_redis.rdb`).
 - The n8n PostgreSQL database (`n8n`) and `n8n_data` volume when
   `BACKUP_N8N_ENABLED=true`.
 - The Evolution PostgreSQL database and Redis volume when
@@ -18,6 +20,10 @@ The backup job covers:
 - The Caddy data and Caddy config Docker volumes; `n8n_data` when explicitly
   enabled.
 - A non-secret manifest containing the UTC timestamp and Git revision.
+
+The approved example configuration explicitly sets
+`BACKUP_N8N_ENABLED=false`; this feature does not add n8n artifacts or alter its
+existing conditional support.
 
 The Caddyfile and Compose files are recovered from GitHub. Runtime environment
 files, Restic credentials, R2 credentials, SSH keys, and the n8n encryption key
@@ -94,12 +100,23 @@ sudo /opt/whatsapp-ip-agent/ops/backup/backup.sh
 
 The script creates custom-format PostgreSQL dumps and a globals/roles dump
 through the running PostgreSQL container. Before stopping any service, it
-checks that the Caddy data and config volumes exist, plus the Evolution Redis
-volume when `WHATSAPP_PROVIDER=evolution`. When n8n is enabled, it also
-validates the n8n service, database, and volume. Missing required volumes fail
-the run before service interruption. Archive containers use explicit
-read-only Docker volume mounts, which fail rather than creating a missing
-named volume.
+checks that the app Redis, Caddy data, and Caddy config volumes exist, plus the
+Evolution Redis volume when `WHATSAPP_PROVIDER=evolution`. When n8n is enabled,
+it also validates the n8n service, database, and volume. Missing required
+volumes fail the run before service interruption. Archive containers use
+explicit read-only Docker volume mounts, which fail rather than creating a
+missing named volume.
+
+The app Redis `app_redis_data` volume identity is checked against the running
+`app-redis` container's `/data` mount and Compose volume labels. The service
+must be running and respond to `PING`; it is not stopped or restarted. The
+script captures `redis-cli --rdb -` to a new private partial file, rejects
+failed or empty transfers, and loads the RDB in a disposable `redis:7-alpine`
+container on `--network none` with no volume mounts. Only after isolated
+verification succeeds does it atomically rename the file to `app_redis.rdb`.
+The version 2 manifest records the Redis version, configured image reference,
+image ID, artifact size, and SHA-256 checksum. Restic includes that file with
+the other artifacts and the existing `restic check` remains required.
 
 Before creating any dump files or stopping services, the script checks free
 space on the filesystem containing its actual temporary work directory. It
@@ -109,6 +126,7 @@ estimates required space as:
 2 × included PostgreSQL database sizes
 + 2 × streamed PostgreSQL globals-dump bytes
 + 2 × streamed uncompressed tar bytes for each included volume
++ BACKUP_APP_REDIS_RDB_RESERVE_BYTES
 + BACKUP_DISK_SPACE_RESERVE_BYTES
 ```
 
@@ -131,9 +149,21 @@ conservative, not a hard upper bound; retain sufficient additional free space
 for filesystem and concurrent workload changes. No files or backups are
 deleted to satisfy the check.
 
+Redis RDB generation has a separate additional 5 GiB reserve by default,
+configurable through `BACKUP_APP_REDIS_RDB_RESERVE_BYTES`. This is a
+conservative reserve, not a size guarantee; retain sufficient free space for
+the actual Redis dataset and other concurrent filesystem use. Snapshot
+generation keeps Redis available but can temporarily increase CPU use, memory
+pressure, and request latency.
+
+PostgreSQL logical dumps and the Redis RDB are each individually consistent,
+but are captured at different times and are not a transactionally synchronized
+cross-database snapshot. Redis writes after its snapshot point are not included.
+
 The script stops only services that were running when checked: n8n when
 enabled, Caddy, then Evolution followed by Evolution Redis for the Evolution
-provider. When n8n is explicitly disabled, it skips the n8n dump and volume
+provider. It does not stop or restart app Redis. When n8n is explicitly
+disabled, it skips the n8n dump and volume
 archive and records the intentional exclusion in the manifest. Services
 stopped by the backup are restarted after archiving, including on ordinary
 backup failures. Recovery starts Evolution Redis before Evolution, and does
@@ -265,10 +295,16 @@ snapshots that include n8n from those where `BACKUP_N8N_ENABLED=false`
 explicitly excluded it. The verified staging snapshot `32f4f867` excludes
 n8n and passed the isolated restore verifier.
 
+Manifests without `manifest_version` are treated as legacy version 1 and remain
+verifiable without an app Redis artifact; the verifier reports Redis
+verification as skipped for those snapshots. Version 2 requires the declared
+`app_redis.rdb`, valid size and metadata, and a matching SHA-256 checksum.
+Unsupported versions or missing/mismatched version 2 artifacts fail closed.
+
 For a full VPS recovery:
 
 1. Install Docker, Compose, Restic, PostgreSQL client tools, and the
-   `alpine:3.20` and `postgres:16-alpine` images on VPS B.
+   `alpine:3.20`, `postgres:16-alpine`, and `redis:7-alpine` images on VPS B.
 2. Clone the intended release from GitHub.
 3. Recover `production.env`, `backup.env`, `restic-password`, and the exact
    `N8N_ENCRYPTION_KEY` from the separate secret escrow.
@@ -278,7 +314,8 @@ For a full VPS recovery:
    Evolution dumps. The disposable verifier exercises the application and n8n
    database restores.
 7. Restore `n8n_data`, Evolution Redis state, `caddy_data`, and `caddy_config`
-   into their Docker volumes.
+   into their Docker volumes. The app Redis RDB is captured and verified, but
+   this repository does not yet restore it into a named volume.
 8. Start Redis/Evolution when enabled, then n8n, backend, frontend, and Caddy.
 9. Keep public traffic closed until verification passes.
 
@@ -290,8 +327,11 @@ mutate a live Evolution WhatsApp instance as part of restore verification.
 The repository-side verification script restores the snapshot into a disposable
 PostgreSQL container, restores the application/n8n/Evolution databases as
 applicable, runs representative application queries, and validates persistent
-volume archive extraction. Its disposable PostgreSQL container uses
-`--network none`:
+volume archive extraction. For version 2 it also checks the app Redis RDB
+checksum and size, loads it into a disposable Redis container, waits for
+readiness, and runs `PING`, `SELECT 1`, `INFO keyspace`, and `DBSIZE` without
+printing key names or values. An empty Redis database is valid. Both
+disposable containers use `--network none` and no production volume mounts:
 
 ```bash
 sudo env VERIFY_SNAPSHOT=<snapshot-id> \
@@ -304,6 +344,16 @@ configuration and set `VERIFY_CONFIG_FILE` to
 file, its referenced shared configuration, then the staging file again. Always
 set `VERIFY_SNAPSHOT` to the intended hexadecimal snapshot ID; `latest` is not
 accepted.
+
+Do not treat placing an RDB into an existing AOF-enabled volume as a safe
+general restore procedure. When AOF and RDB files coexist, Redis can prefer
+AOF on startup, potentially loading older or unrelated state. A future
+recovery-volume procedure must use a newly created, explicitly selected
+recovery volume; reject existing or identity-mismatched targets; ensure no old
+AOF files or unrelated data exist; load and verify the RDB in RDB-only mode;
+enable AOF and wait for a successful rewrite; then verify restart behavior
+before connecting application services. Production named-volume restoration
+is not implemented by `restore.sh` or `verify-restore.sh`.
 
 ### Staging verification milestone — 2026-10-20
 

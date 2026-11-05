@@ -105,6 +105,9 @@ work_dir_identity=""
 container_name="whatsapp-ip-restore-check-$$"
 container_id=""
 container_created=false
+redis_container_name="whatsapp-ip-redis-restore-check-$$"
+redis_container_id=""
+redis_container_created=false
 verify_password="$(openssl rand -hex 32)"
 directory_identity() {
   case "$(uname -s)" in
@@ -127,14 +130,35 @@ valid_work_dir() {
 }
 cleanup() {
   local status="$?"
+  local cleanup_failed=0
   trap - EXIT
   if [[ "$container_created" == true && "$container_id" =~ ^[[:xdigit:]]{12,64}$ ]]; then
     docker rm -f "$container_id" >/dev/null 2>&1 || true
   fi
+  if [[ "$redis_container_created" == true &&
+    "$redis_container_id" =~ ^[[:xdigit:]]{12,64}$ ]]; then
+    if docker rm -f "$redis_container_id" >/dev/null 2>&1; then
+      redis_container_created=false
+    else
+      echo "Failed to remove verifier-owned Redis container." >&2
+      cleanup_failed=1
+    fi
+  fi
   if valid_work_dir; then
-    rm -rf -- "$work_dir" || true
+    if ! rm -rf -- "$work_dir"; then
+      echo "Failed to remove verifier temporary workspace." >&2
+      cleanup_failed=1
+    fi
   elif [[ -n "$work_dir" ]]; then
     echo "Refusing to remove an unvalidated temporary restore directory." >&2
+    cleanup_failed=1
+  fi
+  if [[ "$cleanup_failed" == 1 ]]; then
+    if [[ "$status" == 0 ]]; then
+      status=1
+    else
+      echo "Verifier cleanup failed; preserving the original verification failure status." >&2
+    fi
   fi
   exit "$status"
 }
@@ -179,6 +203,69 @@ if ! existing_container_names="$(docker ps -a --format '{{.Names}}')"; then
   echo "Could not safely check for a disposable container-name collision." >&2
   exit 1
 fi
+
+redis_status="skipped (legacy snapshot)"
+if [[ "$backup_manifest_version" == 2 ]]; then
+  redis_rdb="$root/$backup_manifest_redis_artifact"
+  actual_size="$(wc -c < "$redis_rdb" | tr -d '[:space:]')"
+  if [[ ! "$actual_size" =~ ^[0-9]{1,18}$ ||
+    "$actual_size" != "$backup_manifest_redis_size_bytes" ]]; then
+    echo "Redis RDB size does not match the backup manifest." >&2
+    exit 1
+  fi
+  actual_sha256="$(openssl dgst -sha256 "$redis_rdb" 2>/dev/null)"
+  actual_sha256="${actual_sha256##*= }"
+  actual_sha256="$(printf '%s' "$actual_sha256" | tr '[:upper:]' '[:lower:]')"
+  expected_sha256="$(printf '%s' "$backup_manifest_redis_sha256" | tr '[:upper:]' '[:lower:]')"
+  if [[ ! "$actual_sha256" =~ ^[[:xdigit:]]{64}$ ||
+    "$actual_sha256" != "$expected_sha256" ]]; then
+    echo "Redis RDB checksum does not match the backup manifest." >&2
+    exit 1
+  fi
+  if ! docker image inspect "$backup_manifest_redis_image_id" >/dev/null 2>&1; then
+    echo "Required Redis verification image is not available locally." >&2
+    exit 1
+  fi
+  if grep -Fxq "$redis_container_name" <<< "$existing_container_names"; then
+    echo "Disposable Redis container name already exists; refusing to use it." >&2
+    exit 1
+  fi
+  redis_container_id="$(docker create --network none --name "$redis_container_name" \
+    "$backup_manifest_redis_image_id" redis-server --dir /tmp --dbfilename app_redis.rdb \
+    --appendonly no --save "" --port 6379)" || {
+      echo "Could not create disposable Redis verification container." >&2
+      exit 1
+    }
+  if [[ ! "$redis_container_id" =~ ^[[:xdigit:]]{12,64}$ ]]; then
+    redis_container_id=""
+    echo "Docker returned an invalid disposable Redis container ID." >&2
+    exit 1
+  fi
+  redis_container_created=true
+  chmod 0644 "$redis_rdb"
+  docker cp "$redis_rdb" "$redis_container_id:/tmp/app_redis.rdb" >/dev/null 2>&1
+  docker start "$redis_container_id" >/dev/null 2>&1
+
+  ready_timeout=60
+  ready_elapsed=0
+  until docker exec "$redis_container_id" redis-cli -t 1 ping 2>/dev/null | grep -qx PONG; do
+    if (( ready_elapsed >= ready_timeout )); then
+      echo "Timed out waiting for disposable Redis readiness." >&2
+      exit 1
+    fi
+    sleep 1
+    ready_elapsed=$((ready_elapsed + 1))
+  done
+  printf 'PING\nSELECT 1\nINFO keyspace\nDBSIZE\n' |
+    docker exec -i "$redis_container_id" redis-cli -e >/dev/null 2>&1
+  if ! docker rm -f "$redis_container_id" >/dev/null 2>&1; then
+    echo "Could not remove disposable Redis verification container." >&2
+    exit 1
+  fi
+  redis_container_created=false
+  redis_status="passed"
+fi
+
 if grep -Fxq "$container_name" <<< "$existing_container_names"; then
   echo "Disposable container name already exists; refusing to use it." >&2
   exit 1
@@ -251,4 +338,4 @@ if [[ "$provider" == "evolution" ]]; then
 fi
 
 "$restic_bin" snapshots --tag whatsapp-ip-agent --latest 1 >/dev/null
-echo "Disposable PostgreSQL restore, representative queries, and persistent-volume archive verification passed: $VERIFY_SNAPSHOT"
+echo "Disposable PostgreSQL restore, representative queries, and persistent-volume archive verification passed: $VERIFY_SNAPSHOT (Redis RDB verification: $redis_status)"

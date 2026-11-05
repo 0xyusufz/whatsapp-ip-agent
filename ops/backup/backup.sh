@@ -75,6 +75,10 @@ if ! command -v restic >/dev/null 2>&1; then
   echo "restic is required" >&2
   exit 1
 fi
+if ! command -v openssl >/dev/null 2>&1; then
+  echo "openssl is required to validate the Redis snapshot" >&2
+  exit 1
+fi
 
 current_stage=workspace_setup
 work_dir="$(mktemp -d "${TMPDIR:-/tmp}/whatsapp-ip-backup.XXXXXX")"
@@ -89,6 +93,9 @@ restart_attempted_n8n=false
 restart_attempted_caddy=false
 restart_attempted_evolution_redis=false
 restart_attempted_evolution=false
+app_redis_validation_container_id=""
+app_redis_validation_container_created=false
+app_redis_validation_container_name="whatsapp-ip-redis-rdb-check-$$"
 
 restart_quiesced_services() {
   local failed=0
@@ -177,6 +184,17 @@ cleanup() {
   trap - EXIT
   trap '' INT TERM
   set +e
+
+  if [[ "$app_redis_validation_container_created" == true &&
+    "$app_redis_validation_container_id" =~ ^[[:xdigit:]]{12,64}$ ]]; then
+    if ! docker rm -f "$app_redis_validation_container_id" >/dev/null 2>&1; then
+      echo "Failed to remove disposable Redis validation container." >&2
+      cleanup_failed=1
+      current_stage=redis_validation_cleanup
+    else
+      app_redis_validation_container_created=false
+    fi
+  fi
 
   if [[ "$quiesced" == true ]]; then
     if [[ "$recovery_pass_completed" == false ]]; then
@@ -289,6 +307,8 @@ archive_volume() {
 
 readonly MAX_DISK_SPACE_BYTES=4000000000000000000
 readonly DEFAULT_DISK_SPACE_RESERVE_BYTES=5368709120
+readonly DEFAULT_APP_REDIS_RDB_RESERVE_BYTES=5368709120
+readonly APP_REDIS_IMAGE=redis:7-alpine
 
 is_supported_byte_count() {
   [[ "$1" =~ ^[0-9]{1,18}$ ]]
@@ -339,6 +359,7 @@ add_doubled_disk_space_estimate() {
 
 disk_space_preflight() {
   local reserve_bytes="${BACKUP_DISK_SPACE_RESERVE_BYTES-$DEFAULT_DISK_SPACE_RESERVE_BYTES}"
+  local redis_reserve_bytes="${BACKUP_APP_REDIS_RDB_RESERVE_BYTES-$DEFAULT_APP_REDIS_RDB_RESERVE_BYTES}"
   local free_kib free_bytes measured volume database
   local -a included_volumes databases
   required_disk_space_bytes=0
@@ -348,6 +369,11 @@ disk_space_preflight() {
     return 1
   fi
   reserve_bytes=$((10#$reserve_bytes))
+  if ! is_supported_byte_count "$redis_reserve_bytes"; then
+    echo "BACKUP_APP_REDIS_RDB_RESERVE_BYTES must be a non-negative integer within the supported range." >&2
+    return 1
+  fi
+  redis_reserve_bytes=$((10#$redis_reserve_bytes))
 
   free_kib="$(df -Pk "$work_dir" 2>/dev/null |
     awk 'NR > 1 { available = $4 } END { if (available ~ /^[0-9]+$/) print available; else exit 1 }')" || {
@@ -397,6 +423,11 @@ disk_space_preflight() {
       return 1
     }
   done
+  (( required_disk_space_bytes <= MAX_DISK_SPACE_BYTES - redis_reserve_bytes )) || {
+    echo "The estimated backup temporary-space requirement exceeds the supported range." >&2
+    return 1
+  }
+  required_disk_space_bytes=$((required_disk_space_bytes + redis_reserve_bytes))
 
   (( required_disk_space_bytes <= MAX_DISK_SPACE_BYTES - reserve_bytes )) || {
     echo "The estimated backup temporary-space requirement exceeds the supported range." >&2
@@ -412,6 +443,7 @@ disk_space_preflight() {
 
 app_database="${BACKUP_APP_DATABASE:-whatsapp_agent}"
 evolution_database="${BACKUP_EVOLUTION_DATABASE:-evolution}"
+app_redis_volume="${BACKUP_APP_REDIS_VOLUME:-${COMPOSE_PROJECT_NAME:-whatsapp-ip-agent-prod}_app_redis_data}"
 caddy_data_volume="${BACKUP_CADDY_DATA_VOLUME:-${COMPOSE_PROJECT_NAME:-whatsapp-ip-agent-prod}_caddy_data}"
 caddy_config_volume="${BACKUP_CADDY_CONFIG_VOLUME:-${COMPOSE_PROJECT_NAME:-whatsapp-ip-agent-prod}_caddy_config}"
 if [[ "$BACKUP_N8N_ENABLED" == true ]]; then
@@ -428,6 +460,114 @@ preflight_volume() {
     echo "Required backup volume is missing or unavailable: $volume" >&2
     return 1
   fi
+}
+
+verify_app_redis_identity() {
+  local project="${COMPOSE_PROJECT_NAME:-whatsapp-ip-agent-prod}"
+  local running_services container_id mounts labels
+  if ! running_services="$("${compose[@]}" ps --status running --services)"; then
+    echo "Could not determine whether app-redis is running." >&2
+    return 1
+  fi
+  if [[ $'\n'"$running_services"$'\n' != *$'\n'app-redis$'\n'* ]]; then
+    echo "Required backup service is not running: app-redis" >&2
+    return 1
+  fi
+  if ! container_id="$("${compose[@]}" ps -q app-redis)" ||
+    [[ ! "$container_id" =~ ^[[:xdigit:]]{12,64}$ ]]; then
+    echo "Could not identify exactly one app-redis container." >&2
+    return 1
+  fi
+  if ! mounts="$(docker inspect --format \
+    '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}' "$container_id")" ||
+    [[ "$mounts" != "$app_redis_volume" ]]; then
+    echo "app-redis /data volume does not match the configured app Redis volume." >&2
+    return 1
+  fi
+  if ! labels="$(docker volume inspect --format \
+    '{{ index .Labels "com.docker.compose.volume" }}|{{ index .Labels "com.docker.compose.project" }}' \
+    "$app_redis_volume")" ||
+    [[ "$labels" != "app_redis_data|$project" ]]; then
+    echo "Configured app Redis volume is not the expected Compose volume." >&2
+    return 1
+  fi
+  app_redis_container_id="$container_id"
+}
+
+app_redis_ready() {
+  local response
+  response="$("${compose[@]}" exec -T app-redis redis-cli -t 2 ping 2>/dev/null)" || return 1
+  [[ "$response" == PONG ]]
+}
+
+app_redis_metadata() {
+  local identity server_info
+  identity="$(docker inspect --format '{{.Image}}|{{.Config.Image}}' "$app_redis_container_id")" || return 1
+  IFS='|' read -r app_redis_image_id app_redis_image <<< "$identity"
+  [[ "$app_redis_image" == "$APP_REDIS_IMAGE" &&
+    "$app_redis_image_id" =~ ^sha256:[[:xdigit:]]{64}$ ]] || return 1
+  server_info="$("${compose[@]}" exec -T app-redis redis-cli INFO server 2>/dev/null)" || return 1
+  app_redis_version="$(printf '%s\n' "$server_info" |
+    awk -F: '$1 == "redis_version" { gsub(/\r/, "", $2); print $2; exit }')"
+  [[ "$app_redis_version" =~ ^7\.[0-9]+\.[0-9]+$ ]]
+}
+
+validate_app_redis_rdb() {
+  local artifact="$1"
+  local names
+  if ! names="$(docker ps -a --format '{{.Names}}')"; then
+    echo "Could not safely check for a disposable Redis container-name collision." >&2
+    return 1
+  fi
+  if grep -Fxq "$app_redis_validation_container_name" <<< "$names"; then
+    echo "Disposable Redis validation container name already exists." >&2
+    return 1
+  fi
+  app_redis_validation_container_id="$(docker create --network none \
+    --name "$app_redis_validation_container_name" "$app_redis_image_id" \
+    redis-server --dir /tmp --dbfilename app_redis.rdb --appendonly no --save "" --port 6379)" || {
+      echo "Could not create disposable Redis validation container." >&2
+      return 1
+    }
+  if [[ ! "$app_redis_validation_container_id" =~ ^[[:xdigit:]]{12,64}$ ]]; then
+    app_redis_validation_container_id=""
+    echo "Docker returned an invalid disposable Redis container ID." >&2
+    return 1
+  fi
+  app_redis_validation_container_created=true
+  chmod 0644 "$artifact" || return 1
+  docker cp "$artifact" "$app_redis_validation_container_id:/tmp/app_redis.rdb" \
+    >/dev/null 2>&1 || return 1
+  docker start "$app_redis_validation_container_id" >/dev/null 2>&1 || return 1
+
+  local elapsed=0
+  until docker exec "$app_redis_validation_container_id" redis-cli -t 1 ping 2>/dev/null |
+    grep -qx PONG; do
+    if (( elapsed >= 60 )); then
+      echo "Timed out waiting for disposable Redis readiness." >&2
+      return 1
+    fi
+    sleep 1
+    elapsed=$((elapsed + 1))
+  done
+  printf 'PING\nSELECT 1\nINFO keyspace\nDBSIZE\n' |
+    docker exec -i "$app_redis_validation_container_id" redis-cli -e \
+      >/dev/null 2>&1 || return 1
+}
+
+file_size_bytes() {
+  local size
+  size="$(wc -c < "$1" | tr -d '[:space:]')" || return 1
+  is_supported_byte_count "$size" && (( 10#$size > 0 )) || return 1
+  printf '%s\n' "$size"
+}
+
+file_sha256() {
+  local output digest
+  output="$(openssl dgst -sha256 "$1" 2>/dev/null)" || return 1
+  digest="${output##*= }"
+  [[ "$digest" =~ ^[[:xdigit:]]{64}$ ]] || return 1
+  printf '%s\n' "$digest"
 }
 
 if [[ "$BACKUP_N8N_ENABLED" == true ]]; then
@@ -458,6 +598,7 @@ if [[ "$BACKUP_N8N_ENABLED" == true ]]; then
 fi
 
 current_stage=volume_preflight
+preflight_volume "$app_redis_volume"
 preflight_volume "$caddy_data_volume"
 preflight_volume "$caddy_config_volume"
 if [[ "$include_evolution" == true ]]; then
@@ -469,6 +610,48 @@ fi
 
 current_stage=disk_space_preflight
 disk_space_preflight || exit 1
+
+current_stage=app_redis_preflight
+if ! verify_app_redis_identity || ! app_redis_ready; then
+  echo "Required app Redis service or volume is unavailable or mismatched." >&2
+  exit 1
+fi
+if ! app_redis_metadata; then
+  echo "Could not safely identify the app Redis image and version." >&2
+  exit 1
+fi
+if ! docker image inspect "$app_redis_image_id" >/dev/null 2>&1; then
+  echo "The running app Redis image is not available locally for isolated validation." >&2
+  exit 1
+fi
+
+current_stage=app_redis_rdb_capture
+redis_partial="$(mktemp "$work_dir/app_redis.rdb.partial.XXXXXX")"
+if ! "${compose[@]}" exec -T app-redis redis-cli --rdb - \
+  > "$redis_partial" 2>"$work_dir/app_redis_capture.stderr"; then
+  echo "Could not capture the app Redis RDB snapshot." >&2
+  exit 1
+fi
+rm -f -- "$work_dir/app_redis_capture.stderr"
+redis_size_bytes="$(file_size_bytes "$redis_partial")" || {
+  echo "The app Redis RDB snapshot is missing or empty." >&2
+  exit 1
+}
+current_stage=app_redis_rdb_validation
+validate_app_redis_rdb "$redis_partial" || {
+  echo "The app Redis RDB snapshot failed isolated validation." >&2
+  exit 1
+}
+if ! docker rm -f "$app_redis_validation_container_id" >/dev/null 2>&1; then
+  echo "Failed to remove disposable Redis validation container." >&2
+  exit 1
+fi
+app_redis_validation_container_created=false
+redis_sha256="$(file_sha256 "$redis_partial")" || {
+  echo "Could not calculate the app Redis RDB checksum." >&2
+  exit 1
+}
+mv -- "$redis_partial" "$work_dir/app_redis.rdb"
 
 current_stage=postgres_globals_dump
 dump_globals
@@ -535,8 +718,16 @@ if [[ "$include_evolution" == true ]]; then
 fi
 
 {
+  printf 'manifest_version=2\n'
   printf 'app_database=%s\n' "$app_database"
   printf 'evolution_database=%s\n' "$evolution_database"
+  printf 'redis_artifact=app_redis.rdb\n'
+  printf 'redis_artifact_format=rdb\n'
+  printf 'redis_version=%s\n' "$app_redis_version"
+  printf 'redis_image=%s\n' "$app_redis_image"
+  printf 'redis_image_id=%s\n' "$app_redis_image_id"
+  printf 'redis_artifact_size_bytes=%s\n' "$redis_size_bytes"
+  printf 'redis_artifact_sha256=%s\n' "$redis_sha256"
   if [[ "$BACKUP_N8N_ENABLED" == true ]]; then
     printf 'n8n_backup=enabled\n'
     printf 'n8n_database=%s\n' "$n8n_database"

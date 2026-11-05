@@ -114,9 +114,14 @@ write_diagnostic_backup_stub() {
 #!/bin/bash
 printf 'Backup failed stage=application_database_dump exit_status=$status\\n' >&2
 printf 'Backup failed stage=disk_space_preflight exit_status=$status\\n' >&2
+printf 'Backup failed stage=app_redis_preflight exit_status=$status\\n' >&2
+printf 'Backup failed stage=app_redis_rdb_capture exit_status=$status\\n' >&2
+printf 'Backup failed stage=app_redis_rdb_validation exit_status=$status\\n' >&2
+printf 'Backup failed stage=redis_validation_cleanup exit_status=$status\\n' >&2
 printf 'Backup failed stage=application_database_dump exit_status=$status DATABASE_URL=test-only-sensitive-value\\n' >&2
 printf 'Backup failed stage=not_a_real_stage exit_status=$status\\n' >&2
 printf 'DATABASE_URL=test-only-sensitive-value\\n' >&2
+printf 'arbitrary command output containing test-only-sensitive-value\\n' >&2
 exit $status
 EOF
   chmod 700 "$path"
@@ -228,9 +233,14 @@ test_only_validated_stage_status_is_logged() {
   fi
   assert grep -q 'Backup failed stage=application_database_dump exit_status=44' "$root/logs/backup.log"
   assert grep -q 'Backup failed stage=disk_space_preflight exit_status=44' "$root/logs/backup.log"
+  assert grep -q 'Backup failed stage=app_redis_preflight exit_status=44' "$root/logs/backup.log"
+  assert grep -q 'Backup failed stage=app_redis_rdb_capture exit_status=44' "$root/logs/backup.log"
+  assert grep -q 'Backup failed stage=app_redis_rdb_validation exit_status=44' "$root/logs/backup.log"
+  assert grep -q 'Backup failed stage=redis_validation_cleanup exit_status=44' "$root/logs/backup.log"
   if grep -Fq 'test-only-sensitive-value' "$root/logs/backup.log" ||
     grep -Fq 'not_a_real_stage' "$root/logs/backup.log" ||
-    grep -Fq 'DATABASE_URL=' "$root/logs/backup.log"; then
+    grep -Fq 'DATABASE_URL=' "$root/logs/backup.log" ||
+    grep -Fq 'arbitrary command output' "$root/logs/backup.log"; then
     fail "unrestricted child output was written to persistent logs"
   fi
   assert grep -qx 'failed:44' "$root/state/last-run.status"

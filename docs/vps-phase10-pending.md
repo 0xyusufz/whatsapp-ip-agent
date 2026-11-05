@@ -74,10 +74,12 @@ supported by production backup and restore-drill evidence.
 - **PENDING** Schedule an approved maintenance window for the initial backup.
 - **PENDING** Run `ops/backup/backup.sh` against the live Evolution
   deployment.
-- **PENDING** Confirm application, n8n, Evolution, and PostgreSQL globals
-  artifacts are present in the encrypted snapshot.
-- **PENDING** Confirm n8n, Caddy, Evolution, and Redis restart successfully
-  after quiescing.
+- **PENDING** Confirm application PostgreSQL, globals, app Redis RDB, and
+  applicable Evolution artifacts are present in the encrypted snapshot; n8n
+  remains explicitly excluded.
+- **PENDING** Confirm Caddy and, for Evolution deployments, Evolution Redis
+  and Evolution restart successfully after quiescing; app Redis must remain
+  online throughout snapshot capture.
 - **PENDING** Confirm the backup exits successfully and the tagged snapshot is
   visible in R2.
 - **PENDING** Record backup duration, snapshot ID, size, and completion time
@@ -88,12 +90,17 @@ supported by production backup and restore-drill evidence.
 - **PENDING** Provision an isolated disposable restore environment with no
   public traffic and no live WhatsApp connectivity.
 - **PENDING** Run `ops/backup/verify-restore.sh` against the selected snapshot.
+- **PENDING** Confirm version 2 app Redis RDB checksum/load verification passes
+  in an isolated Redis container; legacy snapshots should report it skipped.
 - **PENDING** Restore PostgreSQL globals, application data, n8n data, Evolution
   data, and persistent volumes in the documented order.
 - **PENDING** Verify conversations, leads, processed-message records, n8n
   workflow loading, and credential decryption with the preserved encryption key.
 - **PENDING** Verify Evolution database/Redis state without sending messages or
   reconnecting a live WhatsApp instance.
+- **PENDING** Approve and test a separate guarded procedure for restoring the
+  app Redis RDB into a new isolated recovery volume. Do not copy the RDB into
+  an existing AOF-enabled volume; Redis may load existing AOF data instead.
 - **PENDING** Verify Caddy configuration/certificate state and backend/admin
   health while public traffic remains closed.
 - **PENDING** Record failures, restore duration, and corrective actions.
