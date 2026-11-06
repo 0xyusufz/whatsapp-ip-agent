@@ -121,6 +121,17 @@ MANIFEST
     printf 'archive fixture\n' > "$target/archive-data/fixture.txt"
     tar -czf "$target/snapshot/caddy_data.tar.gz" -C "$target/archive-data" .
     tar -czf "$target/snapshot/caddy_config.tar.gz" -C "$target/archive-data" .
+    if [[ "$manifest_version" == 3 ]]; then
+      for archive in caddy_data caddy_config; do
+        artifact="$target/snapshot/$archive.tar.gz"
+        size="$(wc -c < "$artifact" | tr -d '[:space:]')"
+        sha="$(openssl dgst -sha256 "$artifact" | awk '{print $NF}')"
+        printf 'archive_%s_size_bytes=%s\n' "$archive" "$size" \
+          >> "$target/snapshot/manifest.txt"
+        printf 'archive_%s_sha256=%s\n' "$archive" "$sha" \
+          >> "$target/snapshot/manifest.txt"
+      done
+    fi
     [[ "${STUB_RESTIC_RESTORE_FAIL:-false}" == false ]] || exit 42
     ;;
   snapshots)
@@ -137,6 +148,10 @@ printf '%s\n' "$*" | sed 's/-e POSTGRES_PASSWORD=[^ ]*/-e POSTGRES_PASSWORD=[red
 case "${1:-}" in
   image)
     [[ "${2:-}" == inspect ]] || exit 83
+    if [[ "${3:-}" == sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa &&
+      "${STUB_REDIS_IMAGE_MISSING:-false}" == true ]]; then
+      exit 83
+    fi
     [[ "${3:-}" == postgres:16-alpine ||
       "${3:-}" == sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa ]] || exit 83
     ;;
@@ -192,6 +207,10 @@ case "${1:-}" in
       exit 0
     fi
     [[ "${2:-}" == 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef ]] || exit 91
+    if [[ "${STUB_PG_VERIFY_FAIL:-false}" == true &&
+      "$*" == *'SELECT count(*) FROM "conversations"'* ]]; then
+      exit 86
+    fi
     ;;
   cp)
     if [[ "${3:-}" == bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb:* ]]; then
@@ -215,6 +234,7 @@ case "${1:-}" in
       exit 0
     fi
     [[ "${3:-}" == 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef ]] || exit 89
+    [[ "${STUB_PG_REMOVE_FAIL:-false}" == false ]] || exit 90
     printf '%s\n' "$3" >> "$STUB_REMOVED_CONTAINER_IDS"
     ;;
   *) exit 90 ;;
@@ -364,7 +384,7 @@ test_successful_verification_cleans_up_owned_resources() {
   assert grep -q '^snapshots --tag whatsapp-ip-agent --latest 1$' "$root/capture/restic.log"
   assert grep -q '^create --network none --name whatsapp-ip-restore-check-' "$root/capture/docker.log"
   assert grep -qx '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef' "$root/capture/removed-container-ids"
-  assert grep -q 'Redis RDB verification: skipped (legacy snapshot)' "$root/capture/output.txt"
+  assert grep -q 'Redis RDB verification: skipped (manifest v1; Redis RDB metadata unavailable)' "$root/capture/output.txt"
   assert test ! -e "$root/capture/removed-redis-ids"
   assert test -z "$(find "$root/tmp" -mindepth 1 -maxdepth 1 -print -quit)"
 }
@@ -381,6 +401,8 @@ test_version_two_snapshot_restores_in_isolated_redis() {
     fail "version 2 manifest did not trigger Redis verification"
   fi
   assert grep -q '^create --network none --name whatsapp-ip-redis-restore-check-.*sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa redis-server --dir /tmp' "$root/capture/docker.log"
+  assert grep -q '^image inspect sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa$' \
+    "$root/capture/docker.log"
   assert grep -q '^create --network none --name whatsapp-ip-restore-check-' "$root/capture/docker.log"
   assert grep -q -- '--appendonly no' "$root/capture/docker.log"
   assert grep -q -- '--save ' "$root/capture/docker.log"
@@ -400,6 +422,51 @@ test_version_two_snapshot_restores_in_isolated_redis() {
   assert test -z "$(find "$root/tmp" -mindepth 1 -maxdepth 1 -print -quit)"
   assert_not grep -q '^compose ' "$root/capture/docker.log"
   assert_not grep -q 'backend-migrate\|evolution-db-init\|volume rm' "$root/capture/docker.log"
+}
+
+test_version_three_snapshot_restores_in_isolated_redis() {
+  local root
+  root="$(make_fixture redis-version-three)"
+  if ! run_verifier "$root" STUB_MANIFEST_VERSION=3 > "$root/capture/output.txt" 2>&1; then
+    cat "$root/capture/output.txt" "$root/capture/docker.log" >&2
+    fail "valid version 3 snapshot failed Redis verification"
+  fi
+  assert grep -q 'Redis RDB verification: passed' "$root/capture/output.txt"
+  assert grep -q '^create --network none --name whatsapp-ip-redis-restore-check-.*sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa redis-server --dir /tmp' "$root/capture/docker.log"
+  assert grep -q '^cp .*app_redis.rdb bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb:/tmp/app_redis.rdb$' \
+    "$root/capture/redis-copy.log"
+  assert grep -q '^start bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb$' \
+    "$root/capture/docker.log"
+  assert grep -q 'exec bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb redis-cli -t 1 ping' \
+    "$root/capture/docker.log"
+  assert grep -q 'SELECT 1' "$root/capture/redis-input.txt"
+  assert grep -q 'INFO keyspace' "$root/capture/redis-input.txt"
+  assert grep -q 'DBSIZE' "$root/capture/redis-input.txt"
+  assert grep -qx 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' \
+    "$root/capture/removed-redis-ids"
+  assert grep -qx '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef' \
+    "$root/capture/removed-container-ids"
+  assert test -z "$(find "$root/tmp" -mindepth 1 -maxdepth 1 -print -quit)"
+}
+
+test_missing_redis_image_fails_before_container_creation() {
+  local root status
+  root="$(make_fixture redis-image-unavailable)"
+  if run_verifier "$root" STUB_MANIFEST_VERSION=3 STUB_REDIS_IMAGE_MISSING=true \
+    > "$root/capture/output.txt" 2>&1; then
+    fail "verification succeeded without the required Redis image"
+  else
+    status="$?"
+  fi
+  assert test "$status" -ne 0
+  assert grep -q 'Required Redis verification image is not available locally.' \
+    "$root/capture/output.txt"
+  assert grep -qx 'image inspect sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' \
+    "$root/capture/docker.log"
+  assert_not grep -q '^create --network none --name whatsapp-ip-redis-restore-check-' \
+    "$root/capture/docker.log"
+  assert test ! -e "$root/capture/removed-redis-ids"
+  assert test -z "$(find "$root/tmp" -mindepth 1 -maxdepth 1 -print -quit)"
 }
 
 test_version_two_metadata_and_artifact_fail_closed() {
@@ -425,7 +492,7 @@ test_version_two_metadata_and_artifact_fail_closed() {
         assert grep -q 'Redis RDB size does not match' "$root/capture/output.txt"
         ;;
       future)
-        if run_verifier "$root" STUB_MANIFEST_VERSION=3 > "$root/capture/output.txt" 2>&1; then
+        if run_verifier "$root" STUB_MANIFEST_VERSION=4 > "$root/capture/output.txt" 2>&1; then
           fail "unsupported manifest version was accepted"
         else status="$?"; fi
         assert grep -q 'Backup manifest is malformed or ambiguous' "$root/capture/output.txt"
@@ -438,6 +505,56 @@ test_version_two_metadata_and_artifact_fail_closed() {
         ;;
     esac
     assert test "$status" -ne 0
+    assert test ! -e "$root/capture/removed-redis-ids"
+    assert test -z "$(find "$root/tmp" -mindepth 1 -maxdepth 1 -print -quit)"
+  done
+}
+
+test_version_three_metadata_and_artifact_fail_closed() {
+  local failure root status
+  for failure in missing-artifact size checksum missing-metadata invalid-metadata; do
+    root="$(make_fixture "redis-v3-invalid-$failure")"
+    case "$failure" in
+      missing-artifact)
+        if run_verifier "$root" STUB_MANIFEST_VERSION=3 STUB_REDIS_MISSING_ARTIFACT=true \
+          > "$root/capture/output.txt" 2>&1; then
+          fail "version 3 snapshot without RDB was accepted"
+        else status="$?"; fi
+        assert grep -q 'Restored snapshot is missing app_redis.rdb' "$root/capture/output.txt"
+        ;;
+      size)
+        if run_verifier "$root" STUB_MANIFEST_VERSION=3 STUB_REDIS_BAD_SIZE=999 \
+          > "$root/capture/output.txt" 2>&1; then
+          fail "version 3 RDB size mismatch was accepted"
+        else status="$?"; fi
+        assert grep -q 'Redis RDB size does not match' "$root/capture/output.txt"
+        ;;
+      checksum)
+        if run_verifier "$root" STUB_MANIFEST_VERSION=3 STUB_REDIS_BAD_CHECKSUM=true \
+          > "$root/capture/output.txt" 2>&1; then
+          fail "version 3 RDB checksum mismatch was accepted"
+        else status="$?"; fi
+        assert grep -q 'Redis RDB checksum does not match' "$root/capture/output.txt"
+        ;;
+      missing-metadata)
+        if run_verifier "$root" STUB_MANIFEST_VERSION=3 \
+          STUB_REDIS_MISSING_FIELD=redis_artifact_sha256 \
+          > "$root/capture/output.txt" 2>&1; then
+          fail "version 3 manifest missing Redis metadata was accepted"
+        else status="$?"; fi
+        ;;
+      invalid-metadata)
+        if run_verifier "$root" STUB_MANIFEST_VERSION=3 \
+          STUB_REDIS_INVALID_FIELD=redis_image_id \
+          > "$root/capture/output.txt" 2>&1; then
+          fail "version 3 manifest with invalid Redis metadata was accepted"
+        else status="$?"; fi
+        ;;
+    esac
+    assert test "$status" -ne 0
+    if [[ "$failure" == missing-metadata || "$failure" == invalid-metadata ]]; then
+      assert grep -q 'Backup manifest is malformed or ambiguous' "$root/capture/output.txt"
+    fi
     assert test ! -e "$root/capture/removed-redis-ids"
     assert test -z "$(find "$root/tmp" -mindepth 1 -maxdepth 1 -print -quit)"
   done
@@ -531,6 +648,22 @@ test_cleanup_failures_are_reported_and_preserve_verification_status() {
   workspace="$(sed -n 's/^restore f554c3f7 --tag whatsapp-ip-agent --target //p' "$root/capture/restic.log")"
   assert test -d "$workspace"
   /bin/rm -rf -- "$workspace"
+
+  root="$(make_fixture postgres-cleanup-failure)"
+  if run_verifier "$root" STUB_PG_VERIFY_FAIL=true STUB_PG_REMOVE_FAIL=true \
+    > "$root/capture/output.txt" 2>&1; then
+    fail "PostgreSQL container cleanup failure hid the verification failure"
+  else status="$?"; fi
+  assert test "$status" -eq 86
+  assert grep -q 'SELECT count(\*) FROM "conversations"' "$root/capture/docker.log"
+  assert grep -q 'Failed to remove verifier-owned PostgreSQL container' "$root/capture/output.txt"
+  assert grep -q 'Verifier cleanup failed; preserving the original verification failure status' \
+    "$root/capture/output.txt"
+  assert_not grep -q 'restore verification passed' "$root/capture/output.txt"
+  assert test ! -e "$root/capture/removed-container-ids"
+  workspace="$(sed -n 's/^restore f554c3f7 --tag whatsapp-ip-agent --target //p' "$root/capture/restic.log")"
+  assert test ! -e "$workspace"
+  assert test -z "$(find "$root/tmp" -mindepth 1 -maxdepth 1 -print -quit)"
 }
 
 test_container_name_collision_does_not_remove_existing_container
@@ -539,7 +672,10 @@ test_cleanup_refuses_replaced_temporary_directory
 test_cleanup_refuses_replaced_directory
 test_successful_verification_cleans_up_owned_resources
 test_version_two_snapshot_restores_in_isolated_redis
+test_version_three_snapshot_restores_in_isolated_redis
+test_missing_redis_image_fails_before_container_creation
 test_version_two_metadata_and_artifact_fail_closed
+test_version_three_metadata_and_artifact_fail_closed
 test_each_version_two_redis_metadata_field_is_required_and_valid
 test_redis_verification_failures_clean_up_owned_container
 test_cleanup_failures_are_reported_and_preserve_verification_status

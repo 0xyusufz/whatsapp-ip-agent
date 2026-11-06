@@ -41,6 +41,21 @@ make_verification_artifacts() {
   : > "$root/caddy_config.tar.gz"
 }
 
+write_v2_redis_metadata() {
+  local manifest="$1" rdb="$2"
+  printf 'redis_artifact=app_redis.rdb\nredis_artifact_format=rdb\n' >> "$manifest"
+  printf 'redis_version=7.4.2\nredis_image=redis:7-alpine\n' >> "$manifest"
+  printf 'redis_image_id=sha256:%064d\n' 0 >> "$manifest"
+  printf 'redis_artifact_size_bytes=%s\n' "$(wc -c < "$rdb" | tr -d '[:space:]')" >> "$manifest"
+  printf 'redis_artifact_sha256=%s\n' "$(openssl dgst -sha256 "$rdb" | awk '{print $NF}')" >> "$manifest"
+}
+
+write_v3_archive_metadata() {
+  local manifest="$1" key="$2" file="$3"
+  printf 'archive_%s_size_bytes=%s\n' "$key" "$(wc -c < "$file" | tr -d '[:space:]')" >> "$manifest"
+  printf 'archive_%s_sha256=%s\n' "$key" "$(openssl dgst -sha256 "$file" | awk '{print $NF}')" >> "$manifest"
+}
+
 test_included_manifest_and_artifacts() {
   local root="$test_root/included"
   mkdir -p "$root"
@@ -156,10 +171,88 @@ test_missing_and_ambiguous_manifests_fail() {
   fi
 }
 
+test_version_two_remains_supported_for_existing_workflows() {
+  local root="$test_root/version-two"
+  mkdir -p "$root"
+  write_common_manifest "$root/manifest.txt"
+  printf 'n8n_backup=excluded\nn8n_exclusion=explicitly_disabled_by_configuration\n' >> "$root/manifest.txt"
+  make_verification_artifacts "$root"
+  printf 'REDIS0009fixture\n' > "$root/app_redis.rdb"
+  printf 'manifest_version=2\n' >> "$root/manifest.txt"
+  write_v2_redis_metadata "$root/manifest.txt" "$root/app_redis.rdb"
+
+  load_backup_manifest "$root/manifest.txt"
+  assert test "$backup_manifest_version" = 2
+  require_backup_artifacts "$root" database "$backup_manifest_n8n_mode" "$backup_manifest_provider"
+  require_backup_artifacts "$root" verification "$backup_manifest_n8n_mode" "$backup_manifest_provider"
+}
+
+test_version_three_archive_integrity_metadata() {
+  local root="$test_root/version-three"
+  mkdir -p "$root"
+  write_common_manifest "$root/manifest.txt"
+  printf 'manifest_version=3\n' >> "$root/manifest.txt"
+  printf 'n8n_backup=excluded\nn8n_exclusion=explicitly_disabled_by_configuration\n' >> "$root/manifest.txt"
+  make_verification_artifacts "$root"
+  printf 'REDIS0009fixture\n' > "$root/app_redis.rdb"
+  write_v2_redis_metadata "$root/manifest.txt" "$root/app_redis.rdb"
+  printf 'archive-data' > "$root/caddy_data.tar.gz"
+  printf 'archive-config' > "$root/caddy_config.tar.gz"
+  write_v3_archive_metadata "$root/manifest.txt" caddy_data "$root/caddy_data.tar.gz"
+  write_v3_archive_metadata "$root/manifest.txt" caddy_config "$root/caddy_config.tar.gz"
+
+  load_backup_manifest "$root/manifest.txt"
+  assert test "$backup_manifest_version" = 3
+  assert test "$backup_manifest_caddy_data_size_bytes" = 12
+  require_backup_artifacts "$root" verification "$backup_manifest_n8n_mode" "$backup_manifest_provider"
+
+  cp "$root/manifest.txt" "$root/missing-metadata.txt"
+  sed '/archive_caddy_data_sha256=/d' "$root/missing-metadata.txt" > "$root/invalid.txt"
+  if load_backup_manifest "$root/invalid.txt"; then
+    fail "version 3 manifest without required archive metadata was accepted"
+  fi
+  sed 's/archive_caddy_config_size_bytes=14/archive_caddy_config_size_bytes=0/' \
+    "$root/manifest.txt" > "$root/invalid.txt"
+  if load_backup_manifest "$root/invalid.txt"; then
+    fail "version 3 manifest with an empty archive size was accepted"
+  fi
+  sed 's/archive_caddy_config_sha256=.*/archive_caddy_config_sha256=invalid/' \
+    "$root/manifest.txt" > "$root/invalid.txt"
+  if load_backup_manifest "$root/invalid.txt"; then
+    fail "version 3 manifest with an invalid archive checksum was accepted"
+  fi
+
+  sed 's/whatsapp_provider=meta/whatsapp_provider=evolution/' \
+    "$root/manifest.txt" | sed 's/n8n_backup=excluded/n8n_backup=enabled/; /n8n_exclusion=/d' \
+    > "$root/conditional.txt"
+  printf 'n8n_database=n8n\n' >> "$root/conditional.txt"
+  for artifact in evolution_redis_data.tar.gz n8n_data.tar.gz; do
+    printf 'conditional-%s' "$artifact" > "$root/$artifact"
+    case "$artifact" in
+      evolution_redis_data.tar.gz) key=evolution_redis_data ;;
+      n8n_data.tar.gz) key=n8n_data ;;
+    esac
+    write_v3_archive_metadata "$root/conditional.txt" "$key" "$root/$artifact"
+  done
+  : > "$root/evolution.dump"
+  : > "$root/n8n.dump"
+  load_backup_manifest "$root/conditional.txt"
+  assert test "$backup_manifest_provider" = evolution
+  assert test "$backup_manifest_n8n_mode" = enabled
+  require_backup_artifacts "$root" verification "$backup_manifest_n8n_mode" "$backup_manifest_provider"
+
+  sed '/archive_n8n_data_sha256=/d' "$root/conditional.txt" > "$root/invalid.txt"
+  if load_backup_manifest "$root/invalid.txt"; then
+    fail "enabled n8n manifest without n8n archive metadata was accepted"
+  fi
+}
+
 test_included_manifest_and_artifacts
 test_excluded_manifest_and_artifacts
 test_legacy_manifest_is_included
 test_missing_non_n8n_artifacts_still_fail
 test_evolution_artifacts_remain_required
 test_missing_and_ambiguous_manifests_fail
+test_version_two_remains_supported_for_existing_workflows
+test_version_three_archive_integrity_metadata
 printf 'All restore manifest compatibility tests passed.\n'

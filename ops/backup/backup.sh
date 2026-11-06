@@ -718,7 +718,7 @@ if [[ "$include_evolution" == true ]]; then
 fi
 
 {
-  printf 'manifest_version=2\n'
+  printf 'manifest_version=3\n'
   printf 'app_database=%s\n' "$app_database"
   printf 'evolution_database=%s\n' "$evolution_database"
   printf 'redis_artifact=app_redis.rdb\n'
@@ -749,6 +749,34 @@ archive_volume "$caddy_config_volume" "caddy_config.tar.gz"
 if [[ "$include_evolution" == true ]]; then
   current_stage=evolution_redis_archive
   archive_volume "$evolution_redis_volume" "evolution_redis_data.tar.gz"
+fi
+
+record_archive_metadata() {
+  local key="$1"
+  local filename="$2"
+  local size digest
+  size="$(file_size_bytes "$work_dir/$filename")" || {
+    echo "Volume archive is missing or empty: $filename" >&2
+    return 1
+  }
+  digest="$(file_sha256 "$work_dir/$filename")" || {
+    echo "Could not calculate the volume archive checksum: $filename" >&2
+    return 1
+  }
+  {
+    printf 'archive_%s_size_bytes=%s\n' "$key" "$size"
+    printf 'archive_%s_sha256=%s\n' "$key" "$digest"
+  } >> "$manifest"
+}
+
+current_stage=volume_archive_metadata
+record_archive_metadata caddy_data caddy_data.tar.gz
+record_archive_metadata caddy_config caddy_config.tar.gz
+if [[ "$include_evolution" == true ]]; then
+  record_archive_metadata evolution_redis_data evolution_redis_data.tar.gz
+fi
+if [[ "$BACKUP_N8N_ENABLED" == true ]]; then
+  record_archive_metadata n8n_data n8n_data.tar.gz
 fi
 
 current_stage=service_recovery

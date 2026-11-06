@@ -10,6 +10,19 @@ load_backup_manifest() {
   }
 
   parsed="$(awk '
+    function archive_metadata_valid(key, required, size_key, sha_key, size, sha) {
+      size_key = "archive_" key "_size_bytes"
+      sha_key = "archive_" key "_sha256"
+      if (!required) {
+        return !(size_key in values) && !(sha_key in values)
+      }
+      if (!(size_key in values) || !(sha_key in values)) return 0
+      size = values[size_key]
+      sha = values[sha_key]
+      return size ~ /^[0-9]{1,18}$/ && size !~ /^0+$/ &&
+        sha ~ /^[[:xdigit:]]{64}$/
+    }
+
     BEGIN { FS = "=" }
     {
       separator = index($0, "=")
@@ -53,10 +66,13 @@ load_backup_manifest() {
       manifest_version = 1
       if ("manifest_version" in values) {
         if (values["manifest_version"] !~ /^[0-9]+$/ ||
-            values["manifest_version"] != "2") {
+            (values["manifest_version"] != "2" &&
+             values["manifest_version"] != "3")) {
           exit 1
         }
-        manifest_version = 2
+        manifest_version = values["manifest_version"]
+      }
+      if (manifest_version >= 2) {
         if (!("redis_artifact" in values) ||
             values["redis_artifact"] != "app_redis.rdb" ||
             !("redis_artifact_format" in values) ||
@@ -100,15 +116,35 @@ load_backup_manifest() {
         exit 1
       }
 
+      if (manifest_version == 3) {
+        if (!archive_metadata_valid("caddy_data", 1) ||
+            !archive_metadata_valid("caddy_config", 1) ||
+            !archive_metadata_valid("evolution_redis_data",
+              values["whatsapp_provider"] == "evolution") ||
+            !archive_metadata_valid("n8n_data", n8n_mode == "enabled")) {
+          exit 1
+        }
+      }
+
       n8n_database = values["n8n_database"]
       if (n8n_database == "") n8n_database = "-"
-      printf "%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s\n", manifest_version, \
+      caddy_data_size = values["archive_caddy_data_size_bytes"]
+      caddy_data_sha = values["archive_caddy_data_sha256"]
+      caddy_config_size = values["archive_caddy_config_size_bytes"]
+      caddy_config_sha = values["archive_caddy_config_sha256"]
+      evolution_redis_size = values["archive_evolution_redis_data_size_bytes"]
+      evolution_redis_sha = values["archive_evolution_redis_data_sha256"]
+      n8n_data_size = values["archive_n8n_data_size_bytes"]
+      n8n_data_sha = values["archive_n8n_data_sha256"]
+      printf "%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s\n", manifest_version, \
         values["redis_artifact"], values["redis_artifact_format"], \
         values["redis_version"], values["redis_image"], \
         values["redis_image_id"], values["redis_artifact_size_bytes"], \
         values["redis_artifact_sha256"], values["whatsapp_provider"], \
         values["app_database"], values["evolution_database"], \
-        n8n_mode, n8n_database
+        n8n_mode, n8n_database, caddy_data_size, caddy_data_sha, \
+        caddy_config_size, caddy_config_sha, evolution_redis_size, \
+        evolution_redis_sha, n8n_data_size, n8n_data_sha
     }
   ' "$manifest")" || {
     echo "Backup manifest is malformed or ambiguous." >&2
@@ -121,7 +157,13 @@ load_backup_manifest() {
     backup_manifest_redis_size_bytes backup_manifest_redis_sha256 \
     backup_manifest_provider backup_manifest_app_database \
     backup_manifest_evolution_database backup_manifest_n8n_mode \
-    backup_manifest_n8n_database <<< "$parsed"
+    backup_manifest_n8n_database backup_manifest_caddy_data_size_bytes \
+    backup_manifest_caddy_data_sha256 backup_manifest_caddy_config_size_bytes \
+    backup_manifest_caddy_config_sha256 \
+    backup_manifest_evolution_redis_data_size_bytes \
+    backup_manifest_evolution_redis_data_sha256 \
+    backup_manifest_n8n_data_size_bytes backup_manifest_n8n_data_sha256 \
+    <<< "$parsed"
 }
 
 require_backup_artifacts() {
@@ -144,7 +186,7 @@ require_backup_artifacts() {
       ;;
     verification)
       required_files+=(caddy_data.tar.gz caddy_config.tar.gz)
-      if [[ "${backup_manifest_version:-1}" == 2 ]]; then
+      if [[ "${backup_manifest_version:-1}" -ge 2 ]]; then
         required_files+=("$backup_manifest_redis_artifact")
       fi
       if [[ "$n8n_mode" == enabled ]]; then

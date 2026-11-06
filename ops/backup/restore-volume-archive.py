@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import argparse
+import ctypes
 import json
 import os
 import re
@@ -37,63 +38,144 @@ SERVICE_VOLUMES = {
     "evolution-redis": ("evolution_redis_data",),
     "n8n": ("n8n_data",),
 }
+COMPOSE_SERVICE_KEYS = {
+    "image",
+    "command",
+    "entrypoint",
+    "labels",
+    "networks",
+    "volumes",
+}
+SERVICE_IMAGES = {
+    "caddy": "caddy:2-alpine",
+    "evolution-redis": "redis:7-alpine",
+    "n8n": "docker.n8n.io/n8nio/n8n:2.44.7",
+}
+REDIS_AOF_COMMAND = ["redis-server", "--appendonly", "yes"]
+# The recovery helper runs on POSIX Linux/macOS, where uid_t and gid_t use
+# the platform C unsigned-int width accepted by os.chown.
+UID_GID_MAX = (1 << (ctypes.sizeof(ctypes.c_uint) * 8)) - 1
 
 
 def fail(message):
     raise ValueError(message)
 
 
-def validate_archive(path):
+def _validate_numeric_ownership(member):
+    for label, value in (("UID", member.uid), ("GID", member.gid)):
+        if type(value) is not int or value < 0 or value >= UID_GID_MAX:
+            fail(f"Volume archive contains invalid numeric {label} metadata.")
+
+
+def _validate_open_archive(archive):
     seen = set()
     root = None
     regular_files = 0
     member_types = {}
+    members = archive.getmembers()
+    if not members:
+        fail("Volume archive is empty.")
+    for member in members:
+        name = member.name
+        if not name or "\x00" in name:
+            fail("Volume archive contains an invalid path.")
+        path_object = PurePosixPath(name)
+        if path_object.is_absolute() or any(part == ".." for part in path_object.parts):
+            fail("Volume archive contains an absolute or traversing path.")
+        normalized = str(path_object)
+        if member.issym() or member.islnk():
+            fail("Volume archive links are not accepted.")
+        if not (member.isdir() or member.isreg()):
+            fail("Volume archive contains a special file.")
+        _validate_numeric_ownership(member)
+        if member.isreg() and (type(member.size) is not int or member.size < 0):
+            fail("Volume archive contains an invalid regular-file size.")
+        if member.mode & 0o6000:
+            fail("Volume archive contains setuid or setgid permission bits.")
+        if member.mode & stat.S_ISVTX and (
+            not member.isdir() or not member.mode & stat.S_IWOTH
+        ):
+            fail("Volume archive contains an unsafe sticky permission bit.")
+        if normalized in ("", "."):
+            if not member.isdir() or root is not None:
+                fail("Volume archive has an invalid root entry.")
+            root = member
+            continue
+        if normalized in seen:
+            fail("Volume archive contains duplicate paths.")
+        seen.add(normalized)
+        parts = PurePosixPath(normalized).parts
+        for index in range(1, len(parts)):
+            ancestor = "/".join(parts[:index])
+            if member_types.get(ancestor) != "dir":
+                fail("Volume archive has a missing or non-directory parent.")
+        member_types[normalized] = "dir" if member.isdir() else "file"
+        if member.isreg():
+            regular_files += 1
+    if root is None or regular_files == 0:
+        fail("Volume archive must contain a root directory and regular files.")
+    return members, root
+
+
+def validate_archive(path):
     try:
-        archive = tarfile.open(path, mode="r:gz")
+        with open(path, "rb") as archive_file:
+            with tarfile.open(fileobj=archive_file, mode="r:gz") as archive:
+                return _validate_open_archive(archive)
     except (OSError, tarfile.TarError) as error:
         fail(f"Cannot read volume archive: {error}")
 
-    with archive:
-        members = archive.getmembers()
-        if not members:
-            fail("Volume archive is empty.")
-        for member in members:
-            name = member.name
-            if not name or "\x00" in name:
-                fail("Volume archive contains an invalid path.")
-            path_object = PurePosixPath(name)
-            if path_object.is_absolute() or any(part == ".." for part in path_object.parts):
-                fail("Volume archive contains an absolute or traversing path.")
-            normalized = str(path_object)
-            if member.issym() or member.islnk():
-                fail("Volume archive links are not accepted.")
-            if not (member.isdir() or member.isreg()):
-                fail("Volume archive contains a special file.")
-            if member.mode & 0o6000:
-                fail("Volume archive contains setuid or setgid permission bits.")
-            if member.mode & stat.S_ISVTX and (
-                not member.isdir() or not member.mode & stat.S_IWOTH
-            ):
-                fail("Volume archive contains an unsafe sticky permission bit.")
-            if normalized in ("", "."):
-                if not member.isdir() or root is not None:
-                    fail("Volume archive has an invalid root entry.")
-                root = member
-                continue
-            if normalized in seen:
-                fail("Volume archive contains duplicate paths.")
-            seen.add(normalized)
-            parts = PurePosixPath(normalized).parts
-            for index in range(1, len(parts)):
-                ancestor = "/".join(parts[:index])
-                if member_types.get(ancestor) != "dir":
-                    fail("Volume archive has a missing or non-directory parent.")
-            member_types[normalized] = "dir" if member.isdir() else "file"
-            if member.isreg():
-                regular_files += 1
-        if root is None or regular_files == 0:
-            fail("Volume archive must contain a root directory and regular files.")
-    return members, root
+
+def archive_logical_size(path):
+    members, _ = validate_archive(path)
+    total = 0
+    for member in members:
+        if member.isreg():
+            if type(member.size) is not int or member.size < 0:
+                fail("Volume archive contains an invalid regular-file size.")
+            total += member.size
+    return total
+
+
+def check_staging_capacity(destination, copies):
+    try:
+        destination_stat = os.stat(destination, follow_symlinks=False)
+        if not stat.S_ISDIR(destination_stat.st_mode):
+            fail("Staging destination is not a directory.")
+        if os.listdir(destination):
+            fail("Staging destination is not empty before capacity preflight.")
+        capacity = os.statvfs(destination)
+        available_blocks = capacity.f_bavail
+        fragment_size = capacity.f_frsize
+    except (AttributeError, OSError, TypeError, ValueError) as error:
+        fail(f"Cannot inspect staging destination capacity: {error}")
+    if (
+        type(available_blocks) is not int
+        or type(fragment_size) is not int
+        or available_blocks < 0
+        or fragment_size <= 0
+    ):
+        fail("Staging destination capacity information is invalid.")
+    available_bytes = available_blocks * fragment_size
+    required_bytes = 0
+    for source, expected_size in copies:
+        if type(expected_size) is not int or expected_size < 0:
+            fail("Staging copy size is invalid.")
+        try:
+            source_stat = os.stat(source, follow_symlinks=False)
+        except OSError as error:
+            fail(f"Cannot inspect staging copy source: {error}")
+        if not stat.S_ISREG(source_stat.st_mode):
+            fail("Staging copy source is not a regular file.")
+        if source_stat.st_size != expected_size:
+            fail("Staging copy source size changed before capacity preflight.")
+        required_bytes += expected_size
+    if available_bytes < required_bytes:
+        fail(
+            "Insufficient staging filesystem capacity: "
+            f"{available_bytes} bytes available, {required_bytes} bytes required."
+        )
+    return required_bytes, available_bytes
 
 
 def apply_metadata(path, member):
@@ -104,7 +186,6 @@ def apply_metadata(path, member):
 
 
 def extract_archive(archive_path, target):
-    members, root = validate_archive(archive_path)
     if not os.path.isdir(target) or os.path.islink(target):
         fail("Target volume mount must be a real directory.")
     target_fd = os.open(target, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -115,8 +196,17 @@ def extract_archive(archive_path, target):
             fail("Target volume is not empty.")
         stage = tempfile.mkdtemp(prefix=".volume-restore-", dir=target)
         stage_name = os.path.basename(stage)
-        with tarfile.open(archive_path, mode="r:gz") as archive:
-            archive.extractall(path=stage, members=members, numeric_owner=True)
+        try:
+            archive_file = open(archive_path, "rb")
+        except OSError as error:
+            fail(f"Cannot read volume archive: {error}")
+        with archive_file:
+            try:
+                with tarfile.open(fileobj=archive_file, mode="r:gz") as archive:
+                    members, root = _validate_open_archive(archive)
+                    archive.extractall(path=stage, members=members, numeric_owner=True)
+            except tarfile.TarError as error:
+                fail(f"Cannot read volume archive: {error}")
 
         directories = []
         for member in members:
@@ -188,13 +278,26 @@ def validate_project(project, operation_id):
         fail("Recovery operation ID must match the unique project suffix.")
 
 
+def require_exact_keys(value, expected, description):
+    if not isinstance(value, dict) or set(value) != expected:
+        fail(f"{description} has missing or unsupported properties.")
+
+
+def require_exact_labels(value, expected, description):
+    if not isinstance(value, dict) or any(
+        not isinstance(key, str) or not isinstance(label, str)
+        for key, label in value.items()
+    ) or value != expected:
+        fail(f"{description} labels do not match the expected identity.")
+
+
 def validate_recovery_compose(config_path, project, operation_id, provider, n8n_mode, redis_image):
     validate_project(project, operation_id)
     if provider not in ("meta", "evolution") or n8n_mode not in ("enabled", "excluded"):
         fail("Provider or optional-service state is invalid.")
     with open(config_path, encoding="utf-8") as file:
         config = json.load(file)
-    if not isinstance(config, dict) or set(config) - {"name", "services", "volumes", "networks"}:
+    if not isinstance(config, dict) or set(config) != {"name", "services", "volumes", "networks"}:
         fail("Recovery Compose contains unsupported top-level resources.")
     if config.get("name") != project:
         fail("Rendered recovery Compose project does not match the requested project.")
@@ -212,79 +315,87 @@ def validate_recovery_compose(config_path, project, operation_id, provider, n8n_
         fail("Recovery Compose file must contain only the selected isolated data services.")
 
     networks = config.get("networks", {})
-    if not isinstance(networks, dict) or len(networks) != 1:
-        fail("Recovery Compose must declare a private internal network.")
-    for network_name, network in networks.items():
-        if not isinstance(network, dict) or network.get("internal") is not True:
-            fail(f"Recovery network must be internal: {network_name}.")
-        if network.get("external") is True or network.get("name") != f"{project}_{network_name}" or \
-                network.get("driver", "bridge") != "bridge" or network.get("driver_opts"):
-            fail(f"Recovery network identity is not project-scoped: {network_name}.")
-        labels = network.get("labels", {})
-        if not isinstance(labels, dict) or labels.get(OPERATION_LABEL) != operation_id:
-            fail(f"Recovery network lacks the operation ownership label: {network_name}.")
+    if not isinstance(networks, dict) or set(networks) != {"recovery_internal"}:
+        fail("Recovery Compose must declare only the private internal recovery network.")
+    network_name = "recovery_internal"
+    network = networks[network_name]
+    require_exact_keys(
+        network,
+        {"driver", "internal", "ipam", "labels", "name"},
+        f"Recovery network {network_name}",
+    )
+    if network.get("internal") is not True:
+        fail(f"Recovery network must be internal: {network_name}.")
+    if network.get("name") != f"{project}_{network_name}" or \
+            network.get("driver") != "bridge" or network.get("ipam") != {}:
+        fail(f"Recovery network identity is not project-scoped: {network_name}.")
+    require_exact_labels(
+        network.get("labels"),
+        {OPERATION_LABEL: operation_id},
+        f"Recovery network {network_name}",
+    )
 
     for service_name, service in services.items():
-        if not isinstance(service, dict):
-            fail(f"Invalid recovery service definition: {service_name}.")
-        if service.get("ports") or service.get("environment") or service.get("env_file") or \
-                service.get("network_mode") or service.get("depends_on") or \
-                service.get("secrets") or service.get("configs") or service.get("devices") or \
-                service.get("container_name") or service.get("privileged") or \
-                service.get("cap_add") or service.get("volumes_from") or service.get("tmpfs") or \
-                service.get("restart") not in (None, "no") or service.get("build") or \
-                service.get("profiles") or service.get("entrypoint") or service.get("user"):
-            fail(f"Recovery service has ports, credentials, dependencies, or unsafe settings: {service_name}.")
+        require_exact_keys(
+            service,
+            COMPOSE_SERVICE_KEYS,
+            f"Recovery service {service_name}",
+        )
+        expected_image = redis_image if service_name == "app-redis" else SERVICE_IMAGES[service_name]
+        if service.get("image") != expected_image:
+            fail(f"Recovery service image does not match the allowlist: {service_name}.")
+        expected_command = REDIS_AOF_COMMAND if service_name in (
+            "app-redis",
+            "evolution-redis",
+        ) else None
+        if service.get("command") != expected_command or service.get("entrypoint") is not None:
+            fail(f"Recovery service command or entrypoint does not match the allowlist: {service_name}.")
         service_networks = service.get("networks", {})
-        if not isinstance(service_networks, dict) or not service_networks or \
-                not set(service_networks).issubset(networks):
-            fail(f"Recovery service must use only declared internal networks: {service_name}.")
-        labels = service.get("labels", {})
-        if not isinstance(labels, dict) or labels.get(OPERATION_LABEL) != operation_id:
-            fail(f"Recovery service lacks the operation ownership label: {service_name}.")
-        if service_name == "app-redis" and (
-            labels.get("io.whatsapp-ip.restore.project") != project
-            or labels.get("io.whatsapp-ip.restore.role") != "compose-app-redis"
-        ):
-            fail("Recovery app-redis service lacks the expected project or role identity label.")
+        if service_networks != {"recovery_internal": {}}:
+            fail(f"Recovery service network attachment is not allowlisted: {service_name}.")
+        expected_labels = {OPERATION_LABEL: operation_id}
+        if service_name == "app-redis":
+            expected_labels.update({
+                "io.whatsapp-ip.restore.project": project,
+                "io.whatsapp-ip.restore.role": "compose-app-redis",
+            })
+        require_exact_labels(
+            service.get("labels"),
+            expected_labels,
+            f"Recovery service {service_name}",
+        )
         mounts = service.get("volumes", [])
         expected_for_service = SERVICE_VOLUMES[service_name]
-        if len(mounts) != len(expected_for_service):
+        expected_mounts = [
+            {
+                "source": volume_key,
+                "target": VOLUME_SERVICES[volume_key][1],
+                "type": "volume",
+            }
+            for volume_key in expected_for_service
+        ]
+        if mounts != expected_mounts:
             fail(f"Unexpected volume mounts on recovery service: {service_name}.")
         for volume_key in expected_for_service:
-            target, condition = VOLUME_SERVICES[volume_key][1:]
+            condition = VOLUME_SERVICES[volume_key][2]
             if condition == "evolution" and provider != "evolution":
                 fail("Evolution recovery service is not selected by the manifest.")
             if condition == "n8n" and n8n_mode != "enabled":
                 fail("n8n recovery service is not selected by the manifest.")
-            matches = [
-                mount for mount in mounts
-                if isinstance(mount, dict)
-                and mount.get("type") == "volume"
-                and mount.get("source") == volume_key
-                and mount.get("target") == target
-                and mount.get("read_only") is not True
-            ]
-            if len(matches) != 1:
-                fail(f"Recovery service mount does not match the allowlist: {service_name}/{target}.")
-        if service_name == "app-redis":
-            if service.get("image") != redis_image:
-                fail("Recovery app-redis image must match the backup image tag.")
-            if service.get("command") != ["redis-server", "--appendonly", "yes"]:
-                fail("Recovery app-redis command must match the production AOF configuration.")
 
     volumes = config.get("volumes", {})
     if not isinstance(volumes, dict) or set(volumes) != expected_volumes:
         fail("Recovery Compose volumes do not match the manifest-selected allowlist.")
     for key in expected_volumes:
         volume = volumes.get(key)
-        if not isinstance(volume, dict) or volume.get("name") != f"{project}_{key}" or \
-                volume.get("driver", "local") != "local" or volume.get("driver_opts") or \
-                volume.get("external") is True:
+        if not isinstance(volume, dict) or set(volume) != {"labels", "name"} or \
+                volume.get("name") != f"{project}_{key}":
             fail(f"Recovery volume identity is not uniquely project-scoped: {key}.")
-        labels = volume.get("labels", {})
-        if not isinstance(labels, dict) or labels.get(OPERATION_LABEL) != operation_id:
-            fail(f"Recovery volume lacks the operation ownership label: {key}.")
+        require_exact_labels(
+            volume.get("labels"),
+            {OPERATION_LABEL: operation_id},
+            f"Recovery volume {key}",
+        )
     return config
 
 
@@ -354,6 +465,14 @@ def main():
     subparsers = parser.add_subparsers(dest="action", required=True)
     validate_parser = subparsers.add_parser("validate")
     validate_parser.add_argument("archive")
+    logical_size_parser = subparsers.add_parser("logical-size")
+    logical_size_parser.add_argument("archive")
+    capacity_parser = subparsers.add_parser("capacity-check")
+    capacity_parser.add_argument("--destination", required=True)
+    capacity_parser.add_argument(
+        "--copy", action="append", nargs=2, metavar=("SOURCE", "EXPECTED_SIZE"),
+        required=True,
+    )
     extract_parser = subparsers.add_parser("extract")
     extract_parser.add_argument("--artifact", required=True)
     extract_parser.add_argument("--volume-key", required=True)
@@ -386,6 +505,16 @@ def main():
         if args.action == "validate":
             validate_archive(args.archive)
             print("Volume archive validation passed.")
+        elif args.action == "logical-size":
+            print(archive_logical_size(args.archive))
+        elif args.action == "capacity-check":
+            copies = []
+            for source, expected_size in args.copy:
+                if not expected_size.isdecimal():
+                    fail("Staging copy size is invalid.")
+                copies.append((source, int(expected_size)))
+            required, available = check_staging_capacity(args.destination, copies)
+            print(f"{required} {available}")
         elif args.action == "extract":
             authorize_extraction(
                 args.artifact,

@@ -133,7 +133,12 @@ cleanup() {
   local cleanup_failed=0
   trap - EXIT
   if [[ "$container_created" == true && "$container_id" =~ ^[[:xdigit:]]{12,64}$ ]]; then
-    docker rm -f "$container_id" >/dev/null 2>&1 || true
+    if docker rm -f "$container_id" >/dev/null 2>&1; then
+      container_created=false
+    else
+      echo "Failed to remove verifier-owned PostgreSQL container." >&2
+      cleanup_failed=1
+    fi
   fi
   if [[ "$redis_container_created" == true &&
     "$redis_container_id" =~ ^[[:xdigit:]]{12,64}$ ]]; then
@@ -204,8 +209,10 @@ if ! existing_container_names="$(docker ps -a --format '{{.Names}}')"; then
   exit 1
 fi
 
-redis_status="skipped (legacy snapshot)"
-if [[ "$backup_manifest_version" == 2 ]]; then
+redis_status="skipped (manifest v1; Redis RDB metadata unavailable)"
+case "$backup_manifest_version" in
+  2|3)
+  redis_status="pending"
   redis_rdb="$root/$backup_manifest_redis_artifact"
   actual_size="$(wc -c < "$redis_rdb" | tr -d '[:space:]')"
   if [[ ! "$actual_size" =~ ^[0-9]{1,18}$ ||
@@ -264,7 +271,13 @@ if [[ "$backup_manifest_version" == 2 ]]; then
   fi
   redis_container_created=false
   redis_status="passed"
-fi
+  ;;
+  1) ;;
+  *)
+    echo "Unsupported backup manifest version for verification." >&2
+    exit 1
+    ;;
+esac
 
 if grep -Fxq "$container_name" <<< "$existing_container_names"; then
   echo "Disposable container name already exists; refusing to use it." >&2

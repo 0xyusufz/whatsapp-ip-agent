@@ -209,7 +209,11 @@ if [[ "${1:-}" == run ]]; then
     fi
   done
   [[ -n "$host_backup_dir" && -n "$output" && -n "$volume_source" ]] || exit 92
-  : > "$host_backup_dir/$output"
+  fixture_dir="$host_backup_dir/.${output}.fixture"
+  mkdir "$fixture_dir"
+  printf 'fixture volume data\n' > "$fixture_dir/state"
+  tar -czf "$host_backup_dir/$output" -C "$fixture_dir" .
+  rm -rf -- "$fixture_dir"
   exit 0
 fi
 if [[ "${1:-}" == compose ]]; then
@@ -357,6 +361,34 @@ set -Eeuo pipefail
   backup)
     cp "$2/manifest.txt" "$STUB_CAPTURE_DIR/manifest.txt"
     find "$2" -type f -exec basename {} \; | sort > "$STUB_CAPTURE_DIR/files.txt"
+    python3 - "$2" <<'PY'
+import hashlib
+import pathlib
+import sys
+
+root = pathlib.Path(sys.argv[1])
+values = {}
+for line in (root / "manifest.txt").read_text(encoding="utf-8").splitlines():
+    key, value = line.split("=", 1)
+    values[key] = value
+assert values.get("manifest_version") == "3"
+archives = {
+    "caddy_data": "caddy_data.tar.gz",
+    "caddy_config": "caddy_config.tar.gz",
+    "evolution_redis_data": "evolution_redis_data.tar.gz",
+    "n8n_data": "n8n_data.tar.gz",
+}
+for key, filename in archives.items():
+    path = root / filename
+    size_key = f"archive_{key}_size_bytes"
+    hash_key = f"archive_{key}_sha256"
+    if path.exists():
+        data = path.read_bytes()
+        assert values.get(size_key) == str(len(data))
+        assert values.get(hash_key) == hashlib.sha256(data).hexdigest()
+    else:
+        assert size_key not in values and hash_key not in values
+PY
     ;;
   check)
     if [[ "${STUB_RESTIC_CHECK_FAIL:-false}" == true ]]; then
@@ -447,7 +479,7 @@ test_disabled_backup() {
   local root chmod_line cp_line start_line
   root="$(make_fixture disabled false)"
   run_backup "$root"
-  assert grep -qx 'manifest_version=2' "$root/capture/manifest.txt"
+  assert grep -qx 'manifest_version=3' "$root/capture/manifest.txt"
   assert grep -qx 'redis_artifact=app_redis.rdb' "$root/capture/manifest.txt"
   assert grep -qx 'redis_artifact_format=rdb' "$root/capture/manifest.txt"
   assert grep -qx 'redis_version=7.4.2' "$root/capture/manifest.txt"
@@ -455,6 +487,12 @@ test_disabled_backup() {
   assert grep -qx 'redis_image_id=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' "$root/capture/manifest.txt"
   assert grep -qx 'redis_artifact_size_bytes=31' "$root/capture/manifest.txt"
   assert grep -qx "redis_artifact_sha256=$(printf 'REDIS0009isolated-test-rdb-data' | openssl dgst -sha256 | awk '{print $NF}')" "$root/capture/manifest.txt"
+  for key in caddy_data caddy_config; do
+    assert grep -Eq "^archive_${key}_size_bytes=[1-9][0-9]*$" "$root/capture/manifest.txt"
+    assert grep -Eq "^archive_${key}_sha256=[[:xdigit:]]{64}$" "$root/capture/manifest.txt"
+  done
+  assert_not grep -q '^archive_n8n_data_' "$root/capture/manifest.txt"
+  assert_not grep -q '^archive_evolution_redis_data_' "$root/capture/manifest.txt"
   assert grep -qx 'app_redis.rdb' "$root/capture/files.txt"
   assert grep -q 'exec -T app-redis redis-cli --rdb -' "$root/capture/redis-rdb-capture.log"
   assert grep -qx 'chmod:700' "$root/capture/redis-permission-order.log"

@@ -296,15 +296,21 @@ explicitly excluded it. The verified staging snapshot `32f4f867` excludes
 n8n and passed the isolated restore verifier.
 
 Manifests without `manifest_version` are treated as legacy version 1 and remain
-verifiable without an app Redis artifact; the verifier reports Redis
-verification as skipped for those snapshots. Version 2 requires the declared
-`app_redis.rdb`, valid size and metadata, and a matching SHA-256 checksum.
-Unsupported versions or missing/mismatched version 2 artifacts fail closed.
+supported by the separate logical-database restore and verification workflows;
+the verifier reports Redis verification as skipped for those snapshots.
+Version 2 adds the app Redis RDB with size and SHA-256 metadata, and remains
+supported by those existing workflows. New named-volume recovery requires
+version 3, which retains the Redis metadata and adds size and SHA-256 values
+for every volume archive selected by the provider and n8n settings.
+Version 1 and 2 manifests do not contain volume-archive integrity metadata and
+are therefore not accepted by the named-volume recovery helper.
+The manifest does not contain the Restic snapshot ID; the helper obtains the
+operator-selected ID from Restic and restores that exact full ID.
 
 For a full VPS recovery:
 
 1. Install Docker, Compose, Restic, PostgreSQL client tools, and the
-   `alpine:3.20`, `postgres:16-alpine`, and `redis:7-alpine` images on VPS B.
+   `alpine:3.24`, `postgres:16-alpine`, and `redis:7-alpine` images on VPS B.
 2. Clone the intended release from GitHub.
 3. Recover `production.env`, `backup.env`, `restic-password`, and the exact
    `N8N_ENCRYPTION_KEY` from the separate secret escrow.
@@ -314,10 +320,12 @@ For a full VPS recovery:
    Evolution dumps. The disposable verifier exercises the application and n8n
    database restores.
 7. Restore the manifest-selected persistent volumes with
-   `ops/backup/restore-volumes.sh` as described below. This includes the app
-   Redis RDB-to-AOF conversion and only the Evolution/n8n artifacts included
-   by the manifest. The helper does not restore PostgreSQL physical data and
-   never starts application services.
+   `ops/backup/restore-volumes.sh` as described below. The helper resolves the
+   explicitly selected Restic snapshot, restores that full snapshot ID into a
+   private workspace, and verifies its v3 archive metadata before writing
+   volumes. This includes the app Redis RDB-to-AOF conversion and only the
+   Evolution/n8n artifacts included by the manifest. The helper does not
+   restore PostgreSQL physical data and never starts application services.
 8. Review the restored PostgreSQL migration state, then separately run the
    migration service only after the database and code release are verified.
 9. Start application services under controlled ingress; start the selected
@@ -336,7 +344,20 @@ volume archive extraction. For version 2 it also checks the app Redis RDB
 checksum and size, loads it into a disposable Redis container, waits for
 readiness, and runs `PING`, `SELECT 1`, `INFO keyspace`, and `DBSIZE` without
 printing key names or values. An empty Redis database is valid. Both
-disposable containers use `--network none` and no production volume mounts:
+disposable containers use `--network none` and no production volume mounts.
+
+For both manifest versions 2 and 3, the verifier checks the app Redis RDB's
+actual size and SHA-256 against manifest metadata, verifies that the recorded
+Redis image ID is available locally, and loads the RDB in a disposable Redis
+container. It waits for Redis readiness and runs `PING`, `SELECT 1`,
+`INFO keyspace`, and `DBSIZE`. Version 3 additionally records volume-archive
+integrity metadata; the verifier's Redis RDB check does not perform the
+named-volume helper's AOF conversion or logical-digest comparison.
+
+The separate `restore-volumes.sh` workflow performs those recovery checks:
+it compares expiration-aware logical Redis digests before conversion and after
+the AOF-enabled Compose Redis restart, and requires `aof_enabled:1`. It also
+validates Redis keyspace output and persistence files during recovery.
 
 ```bash
 sudo env VERIFY_SNAPSHOT=<snapshot-id> \
@@ -351,14 +372,24 @@ set `VERIFY_SNAPSHOT` to the intended hexadecimal snapshot ID; `latest` is not
 accepted.
 
 Do not treat placing an RDB into an existing AOF-enabled volume as a safe
-general restore procedure. `restore-volumes.sh` requires a v2 manifest, checks
-the recorded RDB size and checksum, validates exact Compose service mounts and
-operation/project volume labels, and refuses existing target volumes, nonempty
-targets, or volumes attached to any container. It loads the RDB into a new app
-Redis volume with AOF disabled, enables AOF through Redis, waits for Redis 7
-multipart AOF files, verifies keyspace counts and ownership without printing
+general restore procedure. `restore-volumes.sh` requires a v3 manifest, checks
+the recorded size and SHA-256 for the app Redis RDB and every selected volume
+archive, validates exact Compose service mounts and operation/project volume
+labels, and refuses existing target volumes, nonempty targets, or volumes
+attached to any container. It resolves the supplied snapshot ID or prefix to
+exactly one full ID from the tagged Restic snapshots, then restores that ID
+into a new private workspace. It validates the manifest in place, then stages
+the selected data artifacts and recovery Compose/env inputs privately and
+verifies staged bytes before use; it does not place
+the snapshot ID in the manifest or trust a separate editable receipt as proof
+of provenance. It loads the staged RDB into a new app Redis volume with AOF
+disabled, enables AOF through Redis, waits for Redis 7 multipart AOF files,
+strictly validates Redis keyspace output and file ownership without printing
 key names or values, then starts only the `app-redis` service from the
-validated recovery Compose file with `redis-server --appendonly yes`.
+validated recovery Compose file with `redis-server --appendonly yes`. An
+expiration-aware logical-digest comparison before conversion and after the
+AOF-enabled restart verifies the recovered Redis data; the helper also
+requires `aof_enabled:1` after that restart.
 The helper stops and removes only its positively identified Redis helper
 container; it does not clear the recovered volumes, delete the private recovery
 network, or start backend, frontend, Caddy, n8n, Evolution, or migration
@@ -368,7 +399,47 @@ test. The isolated Docker/Compose behavior for snapshot `eb27b643` was
 subsequently exercised in the rehearsal recorded below; that result is specific
 to the tested environment and does not establish compatibility with every VPS.
 
-The helper validates volume archives before extraction. It rejects absolute
+Before making staging copies, recovery verifies the source RDB and selected
+volume archives against their manifest sizes and SHA-256 values, validates the
+archives, and reports a logical regular-file byte estimate for each selected
+volume. It also checks the recovery Compose/env source files and includes those
+copies in the staging estimate. The available temporary-workspace space is
+measured on the actual staging destination directory with Python
+`os.statvfs()`: available bytes are `f_bavail × f_frsize`; required additional
+bytes are the sum of the verified source sizes of the RDB, selected archives,
+and Compose/env files that will be copied. The fresh staging directory must be
+empty, and its existing contents are not counted as new copies. The check has
+no added safety margin and is a point-in-time comparison, not a guarantee
+against concurrent disk use or later writes.
+
+This temporary-filesystem check runs only after Restic has retrieved the
+snapshot into the temporary workspace. It cannot protect the earlier Restic
+retrieval from exhausting that filesystem. Archive logical size sums validated
+TAR regular-file member sizes and excludes directories; it does not extract
+files. Logical size is not guaranteed physical allocation because filesystem
+block rounding, metadata, sparse-file behavior, and later writes can differ.
+
+Before any recovery volume is created, the operator must set
+`CONFIRM_DOCKER_VOLUME_CAPACITY=yes` after independently verifying adequate
+capacity for the Docker daemon's volume-storage backend. This is an explicit
+operator attestation, not an automated capacity measurement. The CLI
+machine's `df` output is not proof of Docker storage capacity: Linux Docker
+storage, Docker Desktop's VM, remote Docker daemons, and other volume backends
+may use different filesystems or capacity controls. The attestation does not
+guarantee sufficient space, and the script does not create test volumes or
+perform write-based capacity probes.
+
+Redis restore seeds an RDB and converts it to AOF in the same Docker volume.
+The RDB and generated AOF files may coexist during conversion. Manifest
+metadata cannot reliably bound the generated AOF size, and RDB size does not
+predict final AOF size. The operator must account for this uncertainty when
+verifying Docker storage capacity; no AOF reserve or general safety margin is
+invented. Capacity failures do not trigger deletion of backups, Docker pruning,
+or cleanup of unrelated files/resources.
+
+The helper validates volume archives before extraction using the same open
+archive file object it later extracts, avoiding a second open of a mutable
+archive path. It rejects absolute
 and traversing paths, duplicate entries, symlinks, hardlinks and special
 files; rejects setuid and setgid bits on all archive members; and permits the
 sticky bit only on directories that also have world-write permission. Sticky
@@ -383,16 +454,53 @@ committed paths remain; the helper removes only its private staging directory
 and reports failure.
 Never reuse or clear an affected volume without inspecting it. Validate on a
 disposable recovery volume first.
-The helper image `python:3.12-alpine`, `alpine:3.20`, and the exact Redis image
-ID recorded in the manifest must already be available locally; the script
-does not pull images. Redis version/image compatibility and volume extraction
-were exercised in the isolated Docker rehearsal recorded below. A rehearsal on
-one Docker environment does not prove compatibility with every Linux VPS or
-replace a complete disaster-recovery test.
+The archive-extraction and volume-check helper images must be configured as
+immutable references in the backup environment:
+`RESTORE_HELPER_IMAGE=python:3.12-alpine@sha256:<approved-digest>` and
+`RESTORE_ALPINE_IMAGE=alpine:3.24@sha256:<approved-digest>`. There are no
+mutable-tag defaults. `RESTORE_HELPER_PLATFORM` must be set to the
+operator-approved Docker daemon platform in `os/architecture` form. No image
+digests or supported-platform list have been approved by this repository yet;
+named-volume recovery therefore remains blocked until operators establish
+these values through their trusted release and platform-approval process.
 
-The volume helper supports only version 2 manifests. A legacy version 1
-snapshot may still pass the logical restore verifier, but it does not provide
-the app Redis RDB metadata required by this volume-recovery procedure.
+Obtain each digest from trusted publisher release metadata or another
+organization-approved provenance/signature process, review and approve it,
+then provision the corresponding digest-pinned image locally before recovery.
+Do not treat a locally reported RepoDigest by itself as proof that the digest
+is trusted. Recovery inspects each configured image and requires the exact
+approved digest in its RepoDigests, a valid Docker image ID, and an OS and
+architecture matching both the configured platform and Docker daemon platform.
+It then executes the helper by the inspected image ID with pulls disabled and
+checks the completed container's image ID and recovery-operation labels before
+removing that container. The disposable Alpine volume check uses the same
+verification and execution procedure. Redis retains its separate manifest
+image-ID verification.
+
+The configured platform is the Docker daemon's platform, not necessarily the
+host OS: macOS Docker Desktop typically runs a Linux daemon. Operators must
+approve a platform supported by their daemon and provision both helper images
+for it. The script compares the configured value exactly with Docker's daemon
+platform and each image's inspected OS/architecture; it does not infer a
+project-wide supported-platform list. To update an approved image, repeat the
+trusted provenance review, provision the new digest-pinned image for the
+approved platform, update the corresponding configuration value, and rerun
+the recovery safety tests/rehearsal. Recovery never pulls helper images from a
+registry; missing or mismatched local images fail closed before volumes or
+networks are created.
+
+The exact Redis image ID recorded in the manifest must also be available
+locally. Redis version/image compatibility and volume extraction were exercised
+in the isolated Docker rehearsal recorded below. A rehearsal on one Docker
+environment does not prove compatibility with every Linux VPS or replace a
+complete disaster-recovery test.
+
+The volume helper supports only version 3 manifests. A version 1 or 2 snapshot
+may still be used by the separate logical-database restore and verification
+workflows, but lacks volume archive hashes and cannot be used for this
+named-volume recovery procedure. A version 2 manifest still contains the app
+Redis RDB integrity metadata, but that alone does not establish archive
+integrity.
 
 After `restore.sh` retrieves and verifies the selected snapshot, prepare a
 **separate recovery-only Compose file and credential-free env file**. Do not
@@ -442,26 +550,38 @@ Run the following only after an operator has verified the snapshot and
 recovery-only Compose files. Replace the example project suffix with a newly
 generated, unused 24-character lowercase hex value. The invoking account must
 have permission to access the intended Docker daemon and Docker Compose, as
-well as the snapshot and recovery files. Running without `sudo` worked in the
-recorded rehearsal, but is not guaranteed to be possible on every VPS.
+well as the Restic repository and recovery files. The helper loads
+`BACKUP_ENV_FILE` (default `/etc/whatsapp-ip-agent/backup.env`) for Restic
+configuration and resolves the selected ID or prefix against snapshots tagged
+`whatsapp-ip-agent`. It refuses invalid or ambiguous selections and passes the
+resolved full ID explicitly to `restic restore`; it never substitutes the
+latest snapshot. Running without `sudo` worked in the recorded rehearsal, but
+is not guaranteed to be possible on every VPS.
+
+Set `CONFIRM_DOCKER_VOLUME_CAPACITY=yes` only after independently verifying
+adequate Docker daemon/backend storage capacity. This is an explicit operator
+attestation, not an automated measurement of Docker named-volume capacity.
 
 ```bash
 env CONFIRM_VOLUME_RESTORE=yes \
+  CONFIRM_DOCKER_VOLUME_CAPACITY=yes \
   RECOVERY_PROJECT_NAME=whatsapp-ip-recovery-0123456789abcdef01234567 \
   RECOVERY_COMPOSE_FILE=/var/lib/whatsapp-ip-agent/recovery/recovery-compose.yml \
   RECOVERY_ENV_FILE=/var/lib/whatsapp-ip-agent/recovery/recovery.env \
   /opt/whatsapp-ip-agent/ops/backup/restore-volumes.sh \
-  /var/lib/whatsapp-ip-agent/recovery/snapshot-root
+  01234567
 ```
 
 This command is **mutating**: it writes the explicitly confirmed, manifest-
 selected Docker named volumes and starts then removes only the isolated
-recovery app Redis container for the AOF restart check. It requires a verified
-v2 snapshot, a new project ID, fresh targets, correct labels/mounts, and
-locally available images. It does not restore `postgres_data`, run migrations,
-start production services, or connect to live WhatsApp identities. It restores
+recovery app Redis container for the AOF restart check. It requires a v3
+snapshot, a new project ID, fresh targets, correct labels/mounts, and locally
+available images. It does not restore `postgres_data`, run migrations, start
+production services, or connect to live WhatsApp identities. It restores
 Caddy data/config unconditionally, Evolution Redis only for the Evolution
-provider, and n8n data only when included by the manifest.
+provider, and n8n data only when included by the manifest. The Restic
+credentials remain in the configured backup environment and are not copied
+into the recovery artifact staging directory.
 
 Automated archive tests use local tar fixtures; recovery orchestration safety
 tests use fake Docker commands. Separately, an actual isolated Docker/Compose
@@ -475,6 +595,9 @@ The named-volume recovery operation was rehearsed with snapshot `eb27b643`.
 Its manifest was version 2, recorded provider `evolution`, and explicitly
 excluded n8n. The snapshot was retrieved and decrypted from Cloudflare R2 for
 this isolated Docker/Compose test.
+This historical rehearsal used the previous helper and predates manifest v3;
+the v2 snapshot is not accepted by the current named-volume helper because it
+does not record archive hashes.
 
 PostgreSQL logical dumps were restored separately and representative queries
 were verified. The `caddy_data`, `caddy_config`, and `evolution_redis_data`
