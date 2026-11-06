@@ -313,11 +313,16 @@ For a full VPS recovery:
 6. Restore `globals.sql` and PostgreSQL roles first, then application, n8n, and
    Evolution dumps. The disposable verifier exercises the application and n8n
    database restores.
-7. Restore `n8n_data`, Evolution Redis state, `caddy_data`, and `caddy_config`
-   into their Docker volumes. The app Redis RDB is captured and verified, but
-   this repository does not yet restore it into a named volume.
-8. Start Redis/Evolution when enabled, then n8n, backend, frontend, and Caddy.
-9. Keep public traffic closed until verification passes.
+7. Restore the manifest-selected persistent volumes with
+   `ops/backup/restore-volumes.sh` as described below. This includes the app
+   Redis RDB-to-AOF conversion and only the Evolution/n8n artifacts included
+   by the manifest. The helper does not restore PostgreSQL physical data and
+   never starts application services.
+8. Review the restored PostgreSQL migration state, then separately run the
+   migration service only after the database and code release are verified.
+9. Start application services under controlled ingress; start the selected
+   provider only after the old VPS is fenced. Start Caddy only at the approved
+   traffic cutover.
 
 Do not regenerate `N8N_ENCRYPTION_KEY` during recovery. Do not reconnect or
 mutate a live Evolution WhatsApp instance as part of restore verification.
@@ -346,14 +351,165 @@ set `VERIFY_SNAPSHOT` to the intended hexadecimal snapshot ID; `latest` is not
 accepted.
 
 Do not treat placing an RDB into an existing AOF-enabled volume as a safe
-general restore procedure. When AOF and RDB files coexist, Redis can prefer
-AOF on startup, potentially loading older or unrelated state. A future
-recovery-volume procedure must use a newly created, explicitly selected
-recovery volume; reject existing or identity-mismatched targets; ensure no old
-AOF files or unrelated data exist; load and verify the RDB in RDB-only mode;
-enable AOF and wait for a successful rewrite; then verify restart behavior
-before connecting application services. Production named-volume restoration
-is not implemented by `restore.sh` or `verify-restore.sh`.
+general restore procedure. `restore-volumes.sh` requires a v2 manifest, checks
+the recorded RDB size and checksum, validates exact Compose service mounts and
+operation/project volume labels, and refuses existing target volumes, nonempty
+targets, or volumes attached to any container. It loads the RDB into a new app
+Redis volume with AOF disabled, enables AOF through Redis, waits for Redis 7
+multipart AOF files, verifies keyspace counts and ownership without printing
+key names or values, then starts only the `app-redis` service from the
+validated recovery Compose file with `redis-server --appendonly yes`.
+The helper stops and removes only its positively identified Redis helper
+container; it does not clear the recovered volumes, delete the private recovery
+network, or start backend, frontend, Caddy, n8n, Evolution, or migration
+services. The recovery Compose app-redis image and command are checked against
+the selected manifest; this isolated check is not a production-stack startup
+test. The isolated Docker/Compose behavior for snapshot `eb27b643` was
+subsequently exercised in the rehearsal recorded below; that result is specific
+to the tested environment and does not establish compatibility with every VPS.
+
+The helper validates volume archives before extraction. It rejects absolute
+and traversing paths, duplicate entries, symlinks, hardlinks and special
+files; rejects setuid and setgid bits on all archive members; and permits the
+sticky bit only on directories that also have world-write permission. Sticky
+bits on regular files or directories without world-write permission are
+rejected. Accepted directory permission bits, including mode `1777`, are
+preserved during extraction. The helper extracts numeric UID/GID, file modes,
+directory modes and timestamps using a root Python helper container. This
+deliberately fails closed on any archive containing links. Archive entries are
+committed without replacing existing paths, using directory-relative no-follow
+operations. If a commit fails after some entries were installed, the already
+committed paths remain; the helper removes only its private staging directory
+and reports failure.
+Never reuse or clear an affected volume without inspecting it. Validate on a
+disposable recovery volume first.
+The helper image `python:3.12-alpine`, `alpine:3.20`, and the exact Redis image
+ID recorded in the manifest must already be available locally; the script
+does not pull images. Redis version/image compatibility and volume extraction
+were exercised in the isolated Docker rehearsal recorded below. A rehearsal on
+one Docker environment does not prove compatibility with every Linux VPS or
+replace a complete disaster-recovery test.
+
+The volume helper supports only version 2 manifests. A legacy version 1
+snapshot may still pass the logical restore verifier, but it does not provide
+the app Redis RDB metadata required by this volume-recovery procedure.
+
+After `restore.sh` retrieves and verifies the selected snapshot, prepare a
+**separate recovery-only Compose file and credential-free env file**. Do not
+point the helper at `docker-compose.prod.yml` or production environment files.
+The recovery Compose project name must be a fresh
+`whatsapp-ip-recovery-<24 lowercase hex characters>` value; its suffix is the
+operation ID. The Compose file must contain only `app-redis` and `caddy`, plus
+`evolution-redis` only for an Evolution snapshot and `n8n` only when the
+manifest says n8n was backed up. It must define the exact named-volume service
+mounts above, a single project-scoped network marked `internal: true`, no
+published ports, environment variables, credentials, external networks,
+service dependencies, bind mounts, or unrelated services. Add the operation ID
+label `io.whatsapp-ip.restore.operation` to each service, volume, and network.
+The helper creates the Docker volumes with matching Compose project/volume
+identity labels and verifies them after creation; do not set Docker's reserved
+`com.docker.compose.*` labels manually in the Compose file.
+`app-redis` must use the manifest's Redis image and command
+`redis-server --appendonly yes`, and its service labels must include
+`io.whatsapp-ip.restore.operation` set to the operation ID,
+`io.whatsapp-ip.restore.project` set to the recovery project name, and
+`io.whatsapp-ip.restore.role` set exactly to `compose-app-redis`. These labels
+are validated before any recovery Docker resources are created. The other
+data-only service definitions are never started by the helper. The env file is
+used only for Compose interpolation and must contain no production secrets.
+
+Ready-to-copy templates are provided in `ops/backup/`:
+`recovery-compose-meta-excluded.yml`, `recovery-compose-meta-n8n.yml`,
+`recovery-compose-evolution-excluded.yml`, and
+`recovery-compose-evolution-n8n.yml`. Select exactly one by reading
+`whatsapp_provider` and `n8n_backup` in the selected snapshot's `manifest.txt`;
+do not infer the branch from a snapshot ID or the current production
+configuration. Copy the chosen template and `recovery.env.example` into the
+private recovery directory, then replace the example project and operation
+IDs with a fresh matching pair. The example environment file contains no
+service credentials.
+
+The helper creates fresh, uniquely named target volumes only after confirming
+that none exists, then checks Docker labels, attachment state, and emptiness.
+An interrupted or failed run can leave operation-labelled volumes and network
+behind. It never deletes those volumes or clears their contents; a repeated
+run using the same project will fail closed and requires manual inspection.
+Docker does not offer an atomic transaction spanning volume inspection,
+creation, and filesystem writes, so a concurrent Docker administrator or
+daemon-level actor remains outside the helper's race-safety guarantee.
+
+Run the following only after an operator has verified the snapshot and
+recovery-only Compose files. Replace the example project suffix with a newly
+generated, unused 24-character lowercase hex value. The invoking account must
+have permission to access the intended Docker daemon and Docker Compose, as
+well as the snapshot and recovery files. Running without `sudo` worked in the
+recorded rehearsal, but is not guaranteed to be possible on every VPS.
+
+```bash
+env CONFIRM_VOLUME_RESTORE=yes \
+  RECOVERY_PROJECT_NAME=whatsapp-ip-recovery-0123456789abcdef01234567 \
+  RECOVERY_COMPOSE_FILE=/var/lib/whatsapp-ip-agent/recovery/recovery-compose.yml \
+  RECOVERY_ENV_FILE=/var/lib/whatsapp-ip-agent/recovery/recovery.env \
+  /opt/whatsapp-ip-agent/ops/backup/restore-volumes.sh \
+  /var/lib/whatsapp-ip-agent/recovery/snapshot-root
+```
+
+This command is **mutating**: it writes the explicitly confirmed, manifest-
+selected Docker named volumes and starts then removes only the isolated
+recovery app Redis container for the AOF restart check. It requires a verified
+v2 snapshot, a new project ID, fresh targets, correct labels/mounts, and
+locally available images. It does not restore `postgres_data`, run migrations,
+start production services, or connect to live WhatsApp identities. It restores
+Caddy data/config unconditionally, Evolution Redis only for the Evolution
+provider, and n8n data only when included by the manifest.
+
+Automated archive tests use local tar fixtures; recovery orchestration safety
+tests use fake Docker commands. Separately, an actual isolated Docker/Compose
+rehearsal used a retrieved and decrypted Cloudflare R2 snapshot as recorded
+below. The automated tests and that rehearsal provide different evidence;
+neither alone proves a complete replacement-VPS disaster recovery.
+
+### Isolated recovery rehearsal — 2026-11-06
+
+The named-volume recovery operation was rehearsed with snapshot `eb27b643`.
+Its manifest was version 2, recorded provider `evolution`, and explicitly
+excluded n8n. The snapshot was retrieved and decrypted from Cloudflare R2 for
+this isolated Docker/Compose test.
+
+PostgreSQL logical dumps were restored separately and representative queries
+were verified. The `caddy_data`, `caddy_config`, and `evolution_redis_data`
+archives were restored into isolated named volumes; each restored volume was
+recursively compared with its original archive, with no differences. The app
+Redis RDB size and checksum matched the manifest. It was converted to multipart
+AOF, and the isolated recovery Compose Redis service loaded the converted state
+successfully. The Evolution Redis RDB was validated, and its incremental AOF
+was validated on a temporary copy. Recovery Redis responded successfully and
+passed keyspace and persistence checks.
+
+The temporary recovery Redis container was removed. The four recovery volumes
+(app Redis, Caddy data, Caddy config, and Evolution Redis) and the internal
+recovery network were intentionally preserved for inspection. Afterward, the
+production stack was checked: all seven services were running and all six
+services with health checks were healthy.
+
+This was **not** a complete replacement-VPS disaster-recovery test. The VPS
+was not rebuilt, the full recovered application stack was not started, WhatsApp
+messaging was not tested, and DNS/HTTPS cutover was not performed. The rehearsal
+does not prove portability to every Linux VPS. Preserve the recovery volumes
+until separately authorized cleanup; the helper does not automatically delete
+volumes or roll back. A failed restoration can leave partially populated
+recovery volumes, which must be inspected rather than reused or cleared
+automatically. PostgreSQL logical restoration remains separate. Do not reconnect
+a live WhatsApp identity during isolated verification. Full application
+recovery and traffic cutover still require separate verification.
+
+`restore.sh` and `verify-restore.sh` still do not restore named volumes.
+PostgreSQL remains a separate logical restore. A failed extraction can leave
+successfully restored earlier volumes intact. The helper never deletes
+unexpected target contents or operation-labelled volumes; inspect all
+recovery resources after any error. Fence the old VPS and keep public ingress
+closed until the full PostgreSQL, volume, application and provider recovery
+has been separately verified.
 
 ### Staging verification milestone — 2026-10-20
 

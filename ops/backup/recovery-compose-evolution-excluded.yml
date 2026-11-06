@@ -1,0 +1,68 @@
+name: ${RECOVERY_PROJECT_NAME:?Set RECOVERY_PROJECT_NAME}
+
+services:
+  app-redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    labels:
+      io.whatsapp-ip.restore.operation: ${RECOVERY_OPERATION_ID:?Set RECOVERY_OPERATION_ID}
+      io.whatsapp-ip.restore.project: ${RECOVERY_PROJECT_NAME:?Set RECOVERY_PROJECT_NAME}
+      io.whatsapp-ip.restore.role: compose-app-redis
+    networks:
+      recovery_internal: {}
+    volumes:
+      - type: volume
+        source: app_redis_data
+        target: /data
+
+  caddy:
+    image: caddy:2-alpine
+    labels:
+      io.whatsapp-ip.restore.operation: ${RECOVERY_OPERATION_ID:?Set RECOVERY_OPERATION_ID}
+    networks:
+      recovery_internal: {}
+    volumes:
+      - type: volume
+        source: caddy_data
+        target: /data
+      - type: volume
+        source: caddy_config
+        target: /config
+
+  evolution-redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    labels:
+      io.whatsapp-ip.restore.operation: ${RECOVERY_OPERATION_ID:?Set RECOVERY_OPERATION_ID}
+    networks:
+      recovery_internal: {}
+    volumes:
+      - type: volume
+        source: evolution_redis_data
+        target: /data
+
+volumes:
+  app_redis_data:
+    name: ${RECOVERY_PROJECT_NAME:?Set RECOVERY_PROJECT_NAME}_app_redis_data
+    labels:
+      io.whatsapp-ip.restore.operation: ${RECOVERY_OPERATION_ID:?Set RECOVERY_OPERATION_ID}
+  caddy_data:
+    name: ${RECOVERY_PROJECT_NAME:?Set RECOVERY_PROJECT_NAME}_caddy_data
+    labels:
+      io.whatsapp-ip.restore.operation: ${RECOVERY_OPERATION_ID:?Set RECOVERY_OPERATION_ID}
+  caddy_config:
+    name: ${RECOVERY_PROJECT_NAME:?Set RECOVERY_PROJECT_NAME}_caddy_config
+    labels:
+      io.whatsapp-ip.restore.operation: ${RECOVERY_OPERATION_ID:?Set RECOVERY_OPERATION_ID}
+  evolution_redis_data:
+    name: ${RECOVERY_PROJECT_NAME:?Set RECOVERY_PROJECT_NAME}_evolution_redis_data
+    labels:
+      io.whatsapp-ip.restore.operation: ${RECOVERY_OPERATION_ID:?Set RECOVERY_OPERATION_ID}
+
+networks:
+  recovery_internal:
+    name: ${RECOVERY_PROJECT_NAME:?Set RECOVERY_PROJECT_NAME}_recovery_internal
+    driver: bridge
+    internal: true
+    labels:
+      io.whatsapp-ip.restore.operation: ${RECOVERY_OPERATION_ID:?Set RECOVERY_OPERATION_ID}
