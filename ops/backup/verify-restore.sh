@@ -305,7 +305,7 @@ fi
 
 ready_timeout=60
 ready_elapsed=0
-until docker exec "$container_id" pg_isready -U restore_admin >/dev/null 2>&1; do
+until docker exec "$container_id" pg_isready -h 127.0.0.1 -U restore_admin -d postgres >/dev/null 2>&1; do
   if (( ready_elapsed >= ready_timeout )); then
     echo "Timed out waiting for disposable PostgreSQL readiness." >&2
     exit 1

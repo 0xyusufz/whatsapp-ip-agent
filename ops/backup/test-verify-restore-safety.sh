@@ -207,6 +207,11 @@ case "${1:-}" in
       exit 0
     fi
     [[ "${2:-}" == 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef ]] || exit 91
+    if [[ "${3:-}" == pg_isready ]]; then
+      [[ "$*" == *"pg_isready -h 127.0.0.1 -U restore_admin -d postgres" ]] || exit 95
+      printf '%s\n' "$*" >> "$STUB_PG_READINESS_LOG"
+      exit 0
+    fi
     if [[ "${STUB_PG_VERIFY_FAIL:-false}" == true &&
       "$*" == *'SELECT count(*) FROM "conversations"'* ]]; then
       exit 86
@@ -291,6 +296,7 @@ run_verifier() {
       STUB_REDIS_COMMANDS="$root/capture/redis-commands.txt" \
       STUB_REDIS_INPUT="$root/capture/redis-input.txt" \
       STUB_REDIS_COPY_LOG="$root/capture/redis-copy.log" \
+      STUB_PG_READINESS_LOG="$root/capture/pg-readiness.log" \
       STUB_REDIS_PERMISSION_ORDER="$root/capture/redis-permission-order.log" \
       STUB_VERIFIER_PID_FILE="$pid_file" \
       STUB_VICTIM_DIR="$root/victim" \
@@ -383,6 +389,11 @@ test_successful_verification_cleans_up_owned_resources() {
   assert grep -q '^restore f554c3f7 --tag whatsapp-ip-agent --target ' "$root/capture/restic.log"
   assert grep -q '^snapshots --tag whatsapp-ip-agent --latest 1$' "$root/capture/restic.log"
   assert grep -q '^create --network none --name whatsapp-ip-restore-check-' "$root/capture/docker.log"
+  assert grep -q '^exec 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef pg_isready -h 127.0.0.1 -U restore_admin -d postgres$' \
+    "$root/capture/docker.log"
+  assert_not grep -q 'pg_isready -U restore_admin -d postgres$' "$root/capture/docker.log"
+  assert grep -qx 'exec 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef pg_isready -h 127.0.0.1 -U restore_admin -d postgres' \
+    "$root/capture/pg-readiness.log"
   assert grep -qx '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef' "$root/capture/removed-container-ids"
   assert grep -q 'Redis RDB verification: skipped (manifest v1; Redis RDB metadata unavailable)' "$root/capture/output.txt"
   assert test ! -e "$root/capture/removed-redis-ids"
