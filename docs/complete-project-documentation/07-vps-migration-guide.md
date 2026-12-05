@@ -10,10 +10,15 @@ duplicate WhatsApp senders must be avoided.
 Before setting a date, confirm:
 
 - A verified recent v3 snapshot exists if named volumes must be recovered.
-- The replacement VPS, domain, DNS, external Docker network, and release
-  commit are approved.
+- The replacement VPS, CRM subdomain, DNS, external Docker network, and
+  release commit are approved. Company website root-domain work is a later,
+  separate implementation and is not required for CRM migration.
 - Private production/backup configuration and recovery escrow are available.
-- WhatsApp provider, AI provider, and n8n inclusion are decided.
+- The intended WhatsApp provider is Evolution API only; set
+  `WHATSAPP_PROVIDER=evolution` because the source default is Meta. Production
+  values and Evolution pairing are **NOT YET VERIFIED**.
+- n8n is disabled and excluded; set `BACKUP_N8N_ENABLED=false` and do not
+  select its Compose profile. The AI provider remains an owner decision.
 - The approved `RESTORE_HELPER_IMAGE`, `RESTORE_ALPINE_IMAGE`, and
   `RESTORE_HELPER_PLATFORM` values and their provenance/platform approval
   records are available; the matching helper images are already local on the
@@ -22,8 +27,6 @@ Before setting a date, confirm:
   to the production Compose project's volumes exists. **BLOCKED:** the
   repository currently has no such handoff; do not start the application
   against the isolated recovery-project volumes.
-- The company website's separate source, service, and Caddy routing are
-  implemented and tested. If not, its migration is **BLOCKED**.
 - Owners have approved downtime, rollback trigger, DNS changes, and who fences
   the old host.
 
@@ -31,8 +34,8 @@ RPO and RTO remain unmeasured; daily backups and four hours are targets only.
 
 ## Before the maintenance window
 
-1. Review the current release and working-tree changes; do not deploy local
-   uncommitted Compose/verifier edits without approval.
+1. Review the current release and working-tree changes; deploy only an
+   explicitly approved repository revision.
 2. Lower DNS TTL in advance only if the DNS provider supports it and owner
    approves. Existing resolvers may cache the prior TTL.
 3. Run and verify a fresh backup. Record its full Restic snapshot ID.
@@ -52,16 +55,15 @@ replacement for the documented backup/recovery scripts.
 
 1. Announce maintenance and pause inbound traffic using the approved
    provider/domain method.
-2. Fence the old VPS before starting the new provider workers. For Meta,
-   ensure only one active deployment processes the app webhook; for Evolution,
-   do not pair/reconnect the same WhatsApp identity on both systems.
+2. Fence the old VPS before starting the new Evolution workers. Do not
+   pair/reconnect the same WhatsApp identity on both systems.
 3. Confirm the target database, volumes, environment, and release. Do not
    treat isolated recovery-project volumes as production volumes.
 4. **BLOCKED:** do not start selected application services until a safe,
    reviewed and tested handoff to the production Compose project's volumes
    has been implemented. No such procedure is currently verified in this
    repository.
-5. Point the app A record at the new IPv4; add AAAA only if target IPv6 is
+5. Point the CRM subdomain A record at the new IPv4; add AAAA only if target IPv6 is
    actually configured.
 6. Confirm DNS answers and HTTPS certificate availability.
 7. Resume webhook delivery under owner approval and monitor durable inbound

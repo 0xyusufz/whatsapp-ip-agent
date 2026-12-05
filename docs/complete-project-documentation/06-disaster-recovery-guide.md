@@ -19,8 +19,9 @@ that a complete replacement-host recovery has been demonstrated.
   use the isolated recovered volumes. A safe, reviewed and tested handoff or
   separately validated production-volume provisioning implementation is
   required first.
-- **BLOCKED:** Company website source, hostname, DNS provider, and hosting
-  configuration are unknown and no company-site service is implemented.
+- **NOT IMPLEMENTED:** The company website is planned for the root domain in
+  a later, separate implementation. Its absence does not block CRM recovery;
+  its source, DNS, and hosting route remain unconfigured.
 - **HISTORICAL:** `docs/backup-restore.md` records an isolated rehearsal using
   an older v2 snapshot and previous helper behavior. It is not proof of
   current v3 named-volume recovery or a full new-VPS restore.
@@ -48,9 +49,10 @@ resolved and an authorized fresh-host drill succeeds.
 
 Follow [VPS setup](03-vps-purchase-and-setup-guide.md): Ubuntu 24.04, SSH,
 firewall, Docker Engine/Compose, DNS plan, and an approved non-overlapping
-external Docker network. Do not use guessed IPAM ranges. The current uncommitted
-Compose change reserves app Redis `172.23.0.8`; reconcile that change with the
-selected release and network before starting Compose.
+external Docker network. The production Compose file requires an external
+network but does not define its driver or IPAM; verify its subnet, gateway,
+and allocation range on the target VPS. App Redis has no static IP in the
+committed Compose file.
 
 Keep ports 80/443 closed or filtered until the application is verified. Do not
 start the full Compose stack: it can run migrations and initialize services.
@@ -95,9 +97,9 @@ that PostgreSQL, representative queries, and the manifest-appropriate Redis
 check passed. A failure is a stop condition; do not proceed with that snapshot
 as if it were verified.
 
-If the verifier edit for TCP PostgreSQL readiness is not present in the
-approved release, stop and resolve that release discrepancy before
-verification. Current workspace edit is not committed.
+The repository verifier uses a TCP PostgreSQL readiness check. Confirm the
+approved release contains the expected verifier and exercise it in an
+isolated recovery environment before relying on it.
 
 ## Phase 5: restore PostgreSQL logical data
 
@@ -204,7 +206,7 @@ production-volume provisioning implementation exists and is approved.
 
 After that blocker is resolved, keep public traffic closed and webhook
 delivery/callbacks controlled during private verification. Bring up the
-approved provider profile; ensure n8n remains off unless selected. Verify:
+Evolution profile and keep n8n disabled. Verify:
 
 - PostgreSQL and app Redis health.
 - Backend internal `/ready`, which checks expected Prisma migrations.
@@ -212,7 +214,6 @@ approved provider profile; ensure n8n remains off unless selected. Verify:
 - Lead/conversation data and CRM views without exposing records publicly.
 - WhatsApp webhook challenge/signature behavior and provider health, using an
   approved test number with no duplicate active sender.
-- n8n credential decryption with the preserved encryption key, if enabled.
 - Caddy certificate state and HTTPS for the chosen domain.
 - Company website only after its separate service and routing exist.
 

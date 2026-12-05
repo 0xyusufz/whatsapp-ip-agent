@@ -55,7 +55,7 @@ the runtime environment or Restic credentials.
 | `WHATSAPP_VERIFY_TOKEN` | Owner generates a random verification value and enters the same value in Meta webhook configuration | Backend validates Meta GET webhook challenge | `production.env` and Meta webhook record/escrow |
 | `META_APP_SECRET` | Meta app settings | Backend validates `X-Hub-Signature-256` on POST webhook requests | Secret in `production.env` and escrow |
 | `WHATSAPP_GRAPH_API_VERSION` | Choose a supported Meta Graph API version; source default is `v22.0` | Backend Meta API calls; optional override | Non-secret setting in `production.env`; review before upgrading |
-| `WHATSAPP_PROVIDER` | Owner chooses exactly `meta` or `evolution`; default is `meta` | Backend provider selection and backup manifest | `production.env`; record choice in recovery notes |
+| `WHATSAPP_PROVIDER` | Intended deployment is `evolution`; Meta is not part of this deployment. The source and example default to `meta`, so set this explicitly | Backend provider selection and backup manifest | `production.env`; record the intended choice in recovery notes. Actual production value is **NOT YET VERIFIED** |
 | Evolution `EVOLUTION_AUTHENTICATION_API_KEY` | Owner generates for the Evolution server | Evolution server API authentication; required by its profile credential-check | Secret in `production.env` and escrow |
 | Backend `EVOLUTION_API_KEY` | Must match the API key expected by Evolution | Backend outbound requests; required for configured Evolution backend | Secret in `production.env` and escrow |
 | `EVOLUTION_INSTANCE` | Created/configured through approved Evolution API operations | Backend sends message to this instance; required for Evolution provider | `production.env`; record instance identity in escrow |
@@ -75,7 +75,8 @@ the runtime environment or Restic credentials.
 | `RESTORE_HELPER_IMAGE` | Exact Python helper image reference approved through the organization's image-provenance review; the script requires `python:3.12-alpine@sha256:` followed by the approved 64-character digest | `restore-volumes.sh` uses it to inspect and run archive-validation/extraction helpers | Keep the approved reference and provenance record in access-controlled recovery configuration, normally the root-only `backup.env` (root:root, mode 0600), and independent recovery escrow. No digest is approved in this repository; **BLOCKED** |
 | `RESTORE_ALPINE_IMAGE` | Exact Alpine helper image reference approved through the organization's image-provenance review; the script requires `alpine:3.24@sha256:` followed by the approved 64-character digest | `restore-volumes.sh` uses it for volume checks and Redis conversion helpers | Same protected recovery configuration and escrow as `RESTORE_HELPER_IMAGE`. No digest is approved in this repository; **BLOCKED** |
 | `RESTORE_HELPER_PLATFORM` | Platform approved for the target Docker daemon and helper images through the organization's recovery/image review | `restore-volumes.sh` rejects a platform mismatch | Record the approved platform and evidence in access-controlled recovery configuration and escrow. No platform is approved in this repository; **BLOCKED** |
-| Domain registrar/DNS account and company website credentials | Owner identifies registrar/provider and website source control | DNS, domain renewal, website deploy | Password manager/MFA escrow; exact provider is **OWNER CONFIRMATION REQUIRED** |
+| CRM subdomain registrar/DNS account | Owner supplies the exact CRM hostname and DNS change owner | CRM DNS and certificate cutover | Password manager/MFA escrow; hostname and provider are **OWNER CONFIRMATION REQUIRED** |
+| Company website credentials | Needed only for the later root-domain website implementation | Website source control and deployment | Password manager/MFA escrow; website is **NOT IMPLEMENTED** and is separate from CRM deployment |
 
 The three `RESTORE_*` values are configuration, not credentials, but their
 approval and integrity are security-sensitive. The restore script reads them
@@ -86,10 +87,11 @@ Docker daemon. The script verifies local image identity/platform and does not
 pull them. Do not invent digests or platform values, and do not treat the
 credential-free `recovery.env.example` as a place for these settings.
 
-The Evolution instruction in `docs/vps-phase10-pending.md` to confirm
-`WHATSAPP_PROVIDER=evolution` is a **HISTORICAL pending checklist item**, not
-evidence that the owner selected Evolution or that it is the current deployed
-provider. The provider remains **OWNER CONFIRMATION REQUIRED**.
+The Evolution instruction in `docs/vps-phase10-pending.md` is a **HISTORICAL
+pending checklist item**, not evidence of a provider decision or runtime state.
+The owner has since specified Evolution only for the intended deployment.
+Production must explicitly set `WHATSAPP_PROVIDER=evolution`; the current
+production environment has not been inspected.
 
 ## Generate secrets without putting them in shell history
 
@@ -147,12 +149,16 @@ organization's password manager.
 - Backend startup explicitly requires `ADMIN_USERNAME`,
   `ADMIN_PASSWORD_HASH`, and `JWT_SECRET`; production Compose also requires
   `DATABASE_URL`.
-- Select and fully configure one WhatsApp provider. Backend routes/workers
-  are enabled only when the selected provider's required values are present.
+- The intended deployment uses Evolution only. Backend routes/workers are
+  enabled only when the Evolution values are present, and the `evolution`
+  Compose profile must be selected. Production configuration remains **NOT
+  YET VERIFIED**.
 - AI is optional. No `AI_API_KEY` means no external model call.
-- n8n is optional. The required backup toggle must match the actual decision.
-- Do not enable Evolution or n8n profiles while their server-side credentials,
-  database, volume, and recovery plan are incomplete.
+- n8n is disabled and excluded for this deployment; set
+  `BACKUP_N8N_ENABLED=false`. It is not necessary to provision n8n credentials
+  or enable its profile.
+- Do not enable the Evolution profile until its server-side credentials,
+  database, volume, and recovery plan are complete.
 
 **References:** `.env.prod.example`, `ops/backup/backup.env.example`,
 `backend/src/config/env.ts:34-112`,

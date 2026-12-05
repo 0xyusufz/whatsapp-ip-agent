@@ -11,26 +11,22 @@ Do not continue until all of these are decided:
 
 - The exact application release commit is approved and its working tree is
   clean.
-- App hostname, DNS provider, A record, SSH access, firewall, and public IPv4
-  are verified.
-- Company website hosting has been designed separately. It is
-  **NOT IMPLEMENTED** in this repository; do not promise it will deploy with
-  the app.
-- Owner selected Meta or Evolution, Gemini or Groq, and n8n on/off.
-- The external Docker network name/subnet and reserved Caddy address are
-  approved.
+- The CRM's dedicated hostname, DNS provider/A record, SSH access, firewall,
+  and public IPv4 are verified. The exact CRM hostname remains
+  **OWNER CONFIRMATION REQUIRED**.
+- The intended WhatsApp provider is Evolution only; set
+  `WHATSAPP_PROVIDER=evolution` and use the `evolution` Compose profile. Meta
+  is not part of this deployment.
+- n8n is disabled and excluded; do not select its profile and set
+  `BACKUP_N8N_ENABLED=false`. The AI provider remains an owner decision.
+- The external Docker bridge network, subnet, gateway, allocation range, and
+  reserved Caddy address are approved and verified on the target VPS. LXC
+  Docker/network compatibility is still **NOT YET VERIFIED** on that host.
 - Private `production.env` is complete and mode 0600. The independent backup
   configuration is separate.
 - A recovery copy of credentials exists outside the VPS.
-
-### Working-tree release warning
-
-At the audit snapshot, `docker-compose.prod.yml` has an uncommitted change
-that assigns app Redis `172.23.0.8`; `ops/backup/verify-restore.sh` and its test
-also have uncommitted changes. Review and authorize those diffs before
-deployment. The app Redis address must fit the chosen Docker network and not
-collide with the gateway or another allocation. The guides do not stage or
-release these edits.
+- The root-domain company website is planned for a later, separate
+  implementation and is not a prerequisite for CRM deployment.
 
 ## Configure the private environment
 
@@ -64,20 +60,29 @@ changes production behavior; verify that Compose maps it.
 
 ## Create the external Docker network
 
-The network must already exist before production Compose starts. After
-reviewing IPAM and approving an unused CIDR, create it using the approved
-network name and range. This is a Docker resource creation command; run on the
-VPS only after a network plan has been reviewed:
+The external network must already exist before production Compose starts.
+Compose declares it as external but does not define its driver or IPAM
+(`docker-compose.prod.yml`). Confirm on the target VPS that it is a dedicated
+bridge network with an approved, non-overlapping subnet, gateway, and dynamic
+allocation range. Reserve the static Caddy address within the subnet and
+outside the dynamic range. The network creation command below changes Docker
+state; run it on the VPS only after an approved plan supplies every value:
 
 ```bash
-sudo docker network create --driver bridge --subnet <approved-unused-cidr> <docker-network-name>
+sudo docker network create --driver bridge \
+  --subnet <approved-cidr> \
+  --gateway <approved-gateway> \
+  --ip-range <approved-dynamic-allocation-cidr> \
+  <docker-network-name>
 sudo docker network inspect <docker-network-name>
 ```
 
-Replace both placeholders. The second command should show the approved subnet,
-gateway, and bridge driver. Confirm the Caddy IP and, if the uncommitted
-Compose change is approved, `172.23.0.8` are valid non-conflicting addresses.
-If the network already exists, inspect it; do not recreate or re-IP it.
+Replace each placeholder only with its approved value. Verify the inspected
+network's driver, subnet, gateway, dynamic range, and available/reserved
+addresses. Confirm `CADDY_IPV4_ADDRESS` is inside the subnet and does not
+conflict with the gateway, dynamic allocation range, or another reservation.
+There is no app-Redis static IP in committed Compose. If the external network
+already exists, inspect it; do not recreate or re-IP it.
 
 ## Check Compose interpolation without printing values
 
@@ -104,25 +109,20 @@ the one-shot `backend-migrate` Prisma migration service. It changes database
 schema and production state. Run only on the approved release after a
 maintenance/recovery plan is in place.
 
-For Meta with n8n excluded (the default profile selection):
-
-```bash
-sudo docker compose --env-file /etc/whatsapp-ip-agent/production.env \
-  -f docker-compose.prod.yml up -d --build
-```
-
-For the optional n8n profile, include `--profile n8n`. For Evolution, include
-`--profile evolution`; both profiles may be selected only if approved:
+For the intended Evolution-only deployment, use `WHATSAPP_PROVIDER=evolution`
+in the private production environment and select the `evolution` profile.
+This starts the profile's database initializer, credential check, Evolution
+Redis, and Evolution API alongside the core services:
 
 ```bash
 sudo docker compose --env-file /etc/whatsapp-ip-agent/production.env \
   -f docker-compose.prod.yml --profile evolution up -d --build
 ```
 
-Use the second form only when Evolution was selected and all Evolution
-credentials/database settings are complete. Add `--profile n8n` only after
-owner approval and a recovery plan for n8n. Do not run both provider profiles
-to “test” them in production.
+Do not omit `--profile evolution`: without it, the Evolution service is not
+selected. Do not select `--profile n8n`; n8n is disabled and excluded for this
+deployment. Required production credentials and the Evolution pairing
+procedure must be verified before running this state-changing command.
 
 If `backend-migrate` fails, stop and inspect the exit status and sanitized
 diagnostics. Do not repeatedly rerun migrations or start an old backend
@@ -140,27 +140,26 @@ sudo docker compose --env-file /etc/whatsapp-ip-agent/production.env \
 ```
 
 Expected: core services running; `backend-migrate` completed successfully;
-PostgreSQL/backend health checks healthy. This command lists the default
-profile selection only. To include optional services, add the profile that
-was actually selected:
+PostgreSQL, app Redis, backend, Evolution Redis, and Evolution health checks
+healthy; and Evolution's one-shot initialization and credential-check
+services completed successfully. Frontend and Caddy have no Compose
+healthchecks; verify them through HTTP/TLS separately. Use the selected
+Evolution profile when listing services:
 
 ```bash
 sudo docker compose --env-file /etc/whatsapp-ip-agent/production.env \
   -f docker-compose.prod.yml --profile evolution ps -a
-sudo docker compose --env-file /etc/whatsapp-ip-agent/production.env \
-  -f docker-compose.prod.yml --profile n8n ps -a
 ```
 
-Use only the applicable profile command (or both profiles if both were
-explicitly approved and enabled). `n8n`, `evolution`, and associated one-shot
-services are otherwise omitted from the selected Compose services. Do not
-publish raw logs: application logs may contain customer or provider data.
+Do not add `--profile n8n`. Without the Evolution profile, Evolution and its
+associated services are omitted. Do not publish raw logs: application logs
+may contain customer or provider data.
 
 Check backend health through the domain after Caddy is configured:
 
 ```bash
-curl -fsS https://<app-domain>/health
-curl -i https://<app-domain>/api/ready
+curl -fsS https://<crm-hostname>/health
+curl -i https://<crm-hostname>/api/ready
 ```
 
 `/health` should return a small JSON status. The public readiness URL should
@@ -206,17 +205,21 @@ manually. Keep the password in the organization's password manager.
 The backend enables the selected webhook only when all four provider values
 are non-empty (`backend/src/config/env.ts:74-89`).
 
-### Meta WhatsApp Cloud API
+### Meta WhatsApp Cloud API (not part of the intended deployment)
+
+Meta Cloud API is supported by application code but is out of scope for this
+deployment. Do not configure Meta credentials or use this subsection as the
+production setup path; the intended provider is Evolution.
 
 Obtain the phone number ID, access token, and app secret from the approved Meta
 business/developer setup. Generate a separate `WHATSAPP_VERIFY_TOKEN` and
 configure the same value in Meta's webhook setup. Store the values in
 `production.env`; never place them in a webhook URL.
 
-Configure Meta's callback as:
+For a separate Meta deployment only, its callback would be:
 
 ```text
-https://<app-domain>/webhook/whatsapp
+https://<crm-hostname>/webhook/whatsapp
 ```
 
 Subscribe the app to the required WhatsApp messages webhook field using
@@ -226,14 +229,15 @@ verification challenge; POST requests require Meta's raw-body
 Use Meta's official current docs for account-specific business verification
 and token lifecycle; those steps are not implemented by this repository.
 
-Required backend values: `WHATSAPP_PROVIDER=meta`,
+For a separate Meta deployment, required backend values are
+`WHATSAPP_PROVIDER=meta`,
 `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_ACCESS_TOKEN`,
 `WHATSAPP_VERIFY_TOKEN`, and `META_APP_SECRET`. `WHATSAPP_GRAPH_API_VERSION`
 defaults in source to `v22.0`.
 
 ### Evolution API
 
-Select `WHATSAPP_PROVIDER=evolution`, enable the `evolution` Compose profile,
+Set `WHATSAPP_PROVIDER=evolution`, enable the `evolution` Compose profile,
 and configure the distinct Evolution server key and backend API key as
 required by the server/client. Configure `EVOLUTION_DATABASE_CONNECTION_URI`,
 `EVOLUTION_INSTANCE`, and one shared `EVOLUTION_WEBHOOK_SECRET`. The Compose
@@ -247,10 +251,10 @@ check also requires `EVOLUTION_AUTHENTICATION_API_KEY`,
 Use an internal PostgreSQL URI for the `evolution` database; percent-encode
 password characters.
 
-**OWNER CONFIRMATION REQUIRED:** Evolution instance pairing and reconnection
+**NOT YET VERIFIED:** Evolution instance pairing and reconnection
 instructions depend on the selected Evolution release/account and are not
-provided by this repo. Obtain and rehearse the approved procedure before
-switching a production WhatsApp identity.
+provided by this repo. Obtain and rehearse the provider-approved procedure
+before connecting the production WhatsApp identity.
 
 ## Configure AI and optional n8n
 
@@ -259,7 +263,9 @@ switching a production WhatsApp identity.
   override the source model. With no API key, model calls are skipped; the
   deterministic questionnaire remains the core flow. Do not send customer
   data to an external provider until privacy/contract approval.
-- n8n is optional. If enabled, set `N8N_ENCRYPTION_KEY` and keep that exact
+- n8n is disabled and excluded in the intended deployment. Do not select its
+  profile or set `BACKUP_N8N_ENABLED=true`. If n8n is approved for a future
+  deployment, set `N8N_ENCRYPTION_KEY` and keep that exact
   value in escrow, enable the n8n Compose profile, include its DB/data in
   backup (`BACKUP_N8N_ENABLED=true`), and configure `N8N_WEBHOOK_URL` only
   after the workflow endpoint is known. The backend sends `lead.created`
@@ -267,23 +273,25 @@ switching a production WhatsApp identity.
 
 ## Company static website
 
-**BLOCKED / NOT IMPLEMENTED:** No site files, separate web container, or
-company-domain route exist here. The current catch-all Caddy handler serves
-the Next.js app. Do not point the company domain at this Caddyfile expecting
-the company website.
+**NOT IMPLEMENTED:** No company website files, separate web container, or
+root-domain route exist here. The current Caddy handler serves the CRM
+frontend only for hostnames explicitly listed in `caddy/Caddyfile`; it is not
+a wildcard for arbitrary hostnames. The website is planned for a later,
+separate implementation and does not block CRM deployment.
 
-Before deployment, the owner must identify the website source/build output
-and approve a separate hostname and service/configuration. Implement and
-review a dedicated static-site service and Caddy host matcher in a separate
+Before launching the company website, identify its source/build output and
+approve a separate hostname and service/configuration. Implement and review a
+dedicated static-site service and root-domain Caddy matcher in a separate
 infrastructure change. Verify filesystem/container isolation and that the
-company site cannot reach PostgreSQL, Redis, or private app APIs. Do not invent
-a website image, path, service name, or routing snippet until the build
+company site cannot reach PostgreSQL, Redis, or private app APIs. Do not
+invent a website image, path, service name, or routing snippet until the build
 artifact and hosting design are known.
 
 ## HTTPS and cutover
 
-Once the app domain is approved and DNS points to the VPS IPv4, update
-`caddy/Caddyfile` so the site address uses the real hostname. This is a
+Once the CRM subdomain is approved and DNS points to the VPS IPv4, update
+`caddy/Caddyfile` so the site address uses the CRM hostname. Set
+`CORS_ORIGIN` to the exact CRM origin. This is a
 tracked configuration change and is **not part of this documentation task**.
 Caddy's official automatic HTTPS requirements include correct public DNS,
 externally reachable 80/443, and persistent writable Caddy data storage:
@@ -293,8 +301,8 @@ externally reachable 80/443, and persistent writable Caddy data storage:
 After a reviewed Caddy change and deployment, check:
 
 ```bash
-curl -I http://<app-domain>
-curl -I https://<app-domain>
+curl -I http://<crm-hostname>
+curl -I https://<crm-hostname>
 ```
 
 Expected: HTTP redirects to HTTPS and HTTPS presents a valid certificate and

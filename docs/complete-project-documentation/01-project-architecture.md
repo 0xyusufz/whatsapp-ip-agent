@@ -43,22 +43,34 @@ as `TRUSTED_PROXY_IP`.
 - `--profile n8n` selects n8n.
 - `--profile evolution` selects Evolution and its database/Redis/check
   services.
-- Only enable n8n after owner approval. The backup script requires an explicit
-  `BACKUP_N8N_ENABLED=true` or `false`; missing is an error.
-- The target WhatsApp provider is undecided. Meta does not need the Evolution
-  Compose profile. Evolution does.
+- **Intended deployment:** select `WHATSAPP_PROVIDER=evolution` and
+  `--profile evolution`; do not select the `n8n` profile. The backup
+  configuration must set `BACKUP_N8N_ENABLED=false`. The actual production
+  environment and profile state are **NOT YET VERIFIED**.
+- Meta is supported by application code but is not part of the intended
+  deployment. The backend defaults to Meta when `WHATSAPP_PROVIDER` is unset,
+  so the production environment must explicitly select Evolution.
 
 The PostgreSQL image's `postgres/init.sh` is bind-mounted by production
-Compose. It creates the n8n database on initial PostgreSQL data-directory
-initialization. Evolution database creation is handled by
-`evolution-db-init` when the Evolution profile runs.
+Compose. On initial PostgreSQL data-directory initialization, it creates the
+n8n database even when the n8n Compose profile is not selected. The backup
+script uses `BACKUP_N8N_ENABLED` to control both an explicit `pg_dump` of the
+n8n database and an archive of the `n8n_data` volume: `false` excludes both;
+`true` includes both when the required database and volume are available to the backup process.
+Database and named-volume restore selection follows the manifest's n8n mode.
+The example sets `BACKUP_N8N_ENABLED=false`; the production backup setting
+and deployed profile selection are **NOT YET VERIFIED**. Evolution database
+creation is handled by `evolution-db-init` when the Evolution profile runs.
 
 ## Request flow
 
 1. Caddy sends `/api/*` to the backend using `handle_path`, which strips the
    `/api` prefix. It sends `/health` and `/webhook/*` to the backend without
    stripping the webhook path. `/api/ready` returns 404 at Caddy.
-2. All other hostnames/paths currently go to `frontend:3001`.
+2. Other paths for the Caddy site addresses currently configured in
+   `caddy/Caddyfile` (`app.example.com` and `localhost`) go to `frontend:3001`.
+   The CRM's production subdomain is not configured yet; the root-domain
+   company website is a later, separate implementation.
 3. The backend exposes `/health` and `/ready`. `/ready` checks that expected
    Prisma migration directories are present in `_prisma_migrations`.
 4. If the selected WhatsApp provider has all required backend values, the
@@ -93,22 +105,21 @@ verified by repository files.
 ## Company website separation
 
 **NOT IMPLEMENTED:** There is no separate company static-site service,
-website source tree, build output, hostname, or Caddy route in this repository.
-Today Caddy sends all unmatched traffic to the frontend. The company site
-cannot be hosted as a distinct isolated service merely by purchasing this VPS.
+website source tree, build output, or root-domain Caddy route in this
+repository. For the placeholder hostnames configured in `caddy/Caddyfile`,
+non-API/non-webhook paths are routed to the CRM frontend. This is not a
+company-site deployment or a wildcard route for arbitrary hostnames.
 
-**OWNER CONFIRMATION REQUIRED:** Provide the company domain, website source and
-build output, DNS provider, and whether the site should use its own hostname.
-Before sharing this VPS, implement and review a dedicated website service and
-explicit Caddy host routing. Do not mount unknown website files into the app
-container or point a new hostname at the catch-all frontend.
+The company website is planned for the root domain as a later, separate
+implementation. Its source/build output, DNS, isolation design, and Caddy route
+are **NOT IMPLEMENTED**. This does not block the CRM's dedicated-subdomain
+deployment. Do not point the root domain at the current CRM Caddy configuration
+or mount unknown website files into the app container.
 
-## Current working-tree distinction
+## Deployment state boundary
 
-At the audit snapshot, `HEAD` is `1d04a26`, with no staged paths. Three tracked
-files are modified and several unrelated paths are untracked. In particular,
-the **uncommitted** `docker-compose.prod.yml` sets `app-redis` to static IP
-`172.23.0.8`; checked-in `HEAD` does not. No network CIDR or IP collision check
-is established here. Do not deploy from that worktree until an owner reviews
-the diff and network plan. The verification-script TCP readiness change is
-also uncommitted.
+The repository does not establish the live Git working-tree state or VPS
+configuration; inspect both before a release. Production Compose requires an
+external network and a static Caddy address but declares no network driver or
+IPAM. It does not assign app Redis a static IP. The network allocation and
+Caddy address must be verified for the target VPS before deployment.

@@ -6,7 +6,12 @@ secured.
 ## Purchase decision
 
 - **USER-PROVIDED target:** AIC Cloud India, Mumbai; Premium 8 GB; 2 vCPU,
-  8 GB RAM, 80 GB storage, Ubuntu 24.04 LTS, dedicated IPv4.
+  8 GB RAM, 80 GB storage, Ubuntu 24.04 LTS, dedicated IPv4, and LXC
+  virtualization.
+- **PROVIDER-CONFIRMED (USER-REPORTED):** The provider reportedly confirmed
+  OverlayFS, nesting, and Docker compatibility for its LXC offering. This is
+  not independent verification of the provisioned VPS or its networking,
+  firewall, storage driver, or restart behavior.
 - **USER-PROVIDED expected cost:** ₹1,049/month plan + ₹99/month IPv4 =
   ₹1,148/month before applicable taxes.
 - **OWNER CONFIRMATION REQUIRED at checkout:** availability in Mumbai, exact
@@ -200,24 +205,27 @@ stop and inspect it instead of deleting it.
 
 ## DNS preparation
 
-**OWNER CONFIRMATION REQUIRED:** choose the app domain and company website
-domain, registrar, DNS provider, and who controls them. Current Caddy site
-label `app.example.com` is a placeholder (`caddy/Caddyfile:1`).
+The CRM is intended to use a dedicated subdomain. The exact CRM hostname,
+registrar/DNS provider, and change owner are **OWNER CONFIRMATION REQUIRED**.
+The current Caddy site label `app.example.com` is a placeholder
+(`caddy/Caddyfile:1`), not production routing. The company website is planned
+for the root domain as a later, separate implementation; its absence does not
+block CRM deployment.
 
-At the DNS provider, create an A record for the app hostname pointing to the
+At the DNS provider, create an A record for the CRM hostname pointing to the
 dedicated VPS IPv4. Add an AAAA record only if the VPS has working IPv6 and the
 firewall permits the required web ports. Do not publish a stale or unconfigured
-AAAA record. For a separate company site hostname, wait until the website
+AAAA record. Do not point the root domain at the CRM until its separate website
 service and Caddy route are implemented.
 
 From the Mac, verify DNS after propagation:
 
 ```bash
-dig +short A <app-domain>
-dig +short AAAA <app-domain>
+dig +short A <crm-hostname>
+dig +short AAAA <crm-hostname>
 ```
 
-Replace `<app-domain>` with the chosen hostname. The A answer should be the
+Replace `<crm-hostname>` with the chosen CRM subdomain. The A answer should be the
 assigned VPS IPv4; no AAAA answer is required unless IPv6 was configured.
 DNS changes can take time according to the provider's TTL. If records disagree,
 check authoritative DNS and do not start HTTPS troubleshooting until they
@@ -225,9 +233,12 @@ resolve correctly.
 
 ## Network prerequisite (do not guess a subnet)
 
-Production Compose requires a pre-created external bridge network and a
-reserved Caddy IP. Before choosing either, inspect the VPS routes and existing
-Docker network subnets. Use the read-only commands in
+Production Compose requires a pre-created external network and a reserved
+Caddy IP, but does not declare the network driver or its IPAM subnet, gateway,
+or dynamic allocation range. Verify that the chosen network is a dedicated
+Docker bridge network with approved IPAM before deployment; do not infer its
+values from a local machine. Before selecting a network or address, inspect
+the VPS routes and existing Docker network subnets. Use the read-only commands in
 `docs/handoff/DOCKER_AND_DEPLOYMENT.md` only after checking that file against
 current state. A read-only inventory is:
 
@@ -241,14 +252,19 @@ ip -4 route
 ```
 
 Compare every Docker subnet with host routes and any VPN/private network
-ranges. Have the network owner approve a subnet that overlaps none of them.
+ranges. Have the network owner approve a subnet, gateway, and dynamic
+allocation range that overlap none of them. Reserve `CADDY_IPV4_ADDRESS`
+within the network subnet and outside conflicting allocations; Compose assigns
+this address to Caddy and passes it to the backend as `TRUSTED_PROXY_IP`.
+`app-redis` has no static IP assignment in the committed Compose file.
 
-**BLOCKED until reviewed:** the current worktree (not `HEAD`) assigns app Redis
-`172.23.0.8`. Ensure that IP is inside the chosen subnet and reserved if this
-change is approved. Select `DOCKER_NETWORK_NAME` and
-`CADDY_IPV4_ADDRESS` from the approved network plan. Do not run `docker network
-create` with guessed ranges or edit live network settings to match an
-unreviewed diff.
+**BLOCKED until verified on the target VPS:** Docker networking, LXC bridge
+and NAT behavior, host/provider firewall behavior for published ports, and
+available storage. The external network's actual driver and IPAM must be
+inspected on that VPS. Select `DOCKER_NETWORK_NAME` and
+`CADDY_IPV4_ADDRESS` only from the approved network plan; do not run
+`docker network create` with guessed values or edit an existing network to
+match an unreviewed configuration.
 
 ## References
 

@@ -73,10 +73,11 @@ Replace placeholders and confirm these required values:
 - `COMPOSE_PROJECT_NAME`
 - `BACKUP_N8N_ENABLED` — must be exactly `true` or `false`
 
-The example selects `false`; that is an example, not an owner decision.
-Confirm the app's actual n8n selection and backup scope. Set the database and
-volume names only when the Compose project differs from script defaults.
-Keep this host-only file mode 0600 and separate from `production.env`.
+The intended deployment disables and excludes n8n; set this explicitly to
+`false` and verify the host file matches before relying on backups. Set the
+database and volume names only when the Compose project differs from script
+defaults. Keep this host-only file mode 0600 and separate from
+`production.env`.
 
 The Restic password file is a separate file. To generate it privately before
 first repository initialization, run on the VPS:
@@ -179,11 +180,11 @@ Manifest behavior:
 - v3: additionally records volume archive integrity metadata.
 - Named-volume recovery accepts v3 only.
 
-The current working-tree verifier change makes PostgreSQL readiness use
-`pg_isready -h 127.0.0.1 -U restore_admin -d postgres`. That edit is
-uncommitted at the audit snapshot; use only a reviewed release containing the
-approved implementation. **HISTORICAL:** Earlier staging verifier results
-are recorded in `docs/backup-restore.md` and do not verify a new snapshot.
+The repository verifier checks PostgreSQL readiness using
+`pg_isready -h 127.0.0.1 -U restore_admin -d postgres`. Repository code is not
+evidence that the production host has installed it or that a full restore
+drill passed. **HISTORICAL:** Earlier staging verifier results are recorded
+in `docs/backup-restore.md` and do not verify a new snapshot.
 
 ## Install the Linux systemd template
 

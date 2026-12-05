@@ -3,6 +3,15 @@
 Do not mark a box complete based only on a repository example. Record the
 evidence location and date, without secret values or customer data.
 
+## Confirmed project decisions
+
+- The intended WhatsApp provider is Evolution API only; Meta Cloud API is
+  excluded from this deployment.
+- n8n is disabled and excluded from the intended deployment. Production must
+  use `BACKUP_N8N_ENABLED=false` and must not select the n8n Compose profile.
+- The company website is planned as a later, separate root-domain
+  implementation; it is not operational and does not block CRM deployment.
+
 ## Ownership and decisions
 
 - [ ] AIC Cloud account owner, MFA, billing contact, and rescue-console access
@@ -11,14 +20,9 @@ evidence location and date, without secret values or customer data.
       dedicated IPv4 selection is confirmed at checkout.
 - [ ] **USER-PROVIDED** ₹1,148/month before taxes has been checked against
       current plan and IPv4 pricing and final invoice.
-- [ ] Owner selected WhatsApp provider: Meta / Evolution.
 - [ ] Owner selected AI provider: Gemini / Groq; privacy and account terms
       reviewed.
-- [ ] n8n inclusion and backup scope decided; `BACKUP_N8N_ENABLED` agrees.
-- [ ] App domain, company domain, registrar/DNS provider, and change owner
-      recorded.
-- [ ] Company website source, output, isolated service, hostname, and Caddy
-      routing design are approved. **BLOCKED** while absent.
+- [ ] CRM subdomain, registrar/DNS provider, and change owner recorded.
 - [ ] Backup failure alert channel and on-call owner selected.
 - [ ] RPO/RTO goals distinguished from actual measured figures.
 
@@ -31,13 +35,16 @@ evidence location and date, without secret values or customer data.
       Docker version and hello-world checked.
 - [ ] Docker group access risk reviewed; no unapproved users have root-level
       Docker access.
-- [ ] Docker network CIDR does not overlap host, VPN, Docker, or routed
-      networks.
-- [ ] `DOCKER_NETWORK_NAME` exists and `CADDY_IPV4_ADDRESS` is reserved.
-- [ ] **BLOCKED pending review:** current uncommitted app Redis address
-      `172.23.0.8` is reconciled with the selected Compose release/network.
+- [ ] Docker external network driver, IPAM subnet, gateway, and allocation
+      range are verified on the target VPS and do not overlap host, VPN,
+      Docker, or routed networks.
+- [ ] `DOCKER_NETWORK_NAME` exists and `CADDY_IPV4_ADDRESS` is reserved within
+      the approved subnet; backend trusted-proxy configuration matches.
 - [ ] Provider firewall allows only approved SSH, 80, and 443; DB/Redis/app
       ports are not public.
+
+**Configuration note:** The committed production Compose file assigns no
+static IP to app Redis.
 
 ## Application
 
@@ -45,23 +52,27 @@ evidence location and date, without secret values or customer data.
       files are not deployed accidentally.
 - [ ] Private `production.env` exists, is root-owned/mode 0600, and contains
       no placeholder values for required settings.
+- [ ] Production explicitly sets `WHATSAPP_PROVIDER=evolution`, selects the
+      Evolution Compose profile, and has verified Evolution credentials and
+      pairing configuration.
+- [ ] Production backup configuration sets `BACKUP_N8N_ENABLED=false`, and
+      the deployed Compose invocation does not select the n8n profile.
 - [ ] PostgreSQL user/password/database and `DATABASE_URL` agree; URL password
       characters are encoded.
 - [ ] Admin bcrypt hash and JWT secret are generated and escrowed.
 - [ ] CORS origin equals final app origin.
-- [ ] Chosen WhatsApp provider has all required values and webhook endpoint
-      configured.
+- [ ] Evolution has all required production values and its webhook endpoint
+      is configured and verified.
 - [ ] AI optional provider key/model tested under approved privacy policy.
-- [ ] n8n profile is off unless explicitly approved; if on, the exact
-      encryption key is escrowed.
 - [ ] External Compose network exists and quiet config validation passes.
 - [ ] Migration `backend-migrate` has completed for the approved release and
       database; migration state was reviewed.
 - [ ] Admin account provisioned once; login tested.
-- [ ] PostgreSQL, app Redis, backend, frontend, and Caddy health checked.
-- [ ] DNS resolves to the VPS; HTTPS certificate is valid.
-- [ ] Company website has a separate tested route/service before it is
-      announced as hosted here.
+- [ ] PostgreSQL, app Redis, backend, and selected Evolution services pass
+      their health checks. Frontend and Caddy need separate HTTP/TLS checks.
+- [ ] CRM subdomain DNS resolves to the VPS; HTTPS certificate is valid.
+- [ ] Company website remains a later, separate root-domain implementation;
+      do not announce it as hosted here.
 
 ## Backup and recovery
 
